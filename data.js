@@ -20,8 +20,8 @@ window.SCHEDULE_CONFIG = {
   CATEGORIES: {
     'study-table': {
       id: 'study-table',
-      label: 'Học (TKB 2026_1)',
-      shortLabel: 'TKB 2026_1',
+      label: 'TKB kì 1',
+      shortLabel: 'TKB kì 1',
       group: 'study',
       color: '#0284c7',
       bg: '#e0f2fe',
@@ -30,8 +30,8 @@ window.SCHEDULE_CONFIG = {
     },
     'study-img': {
       id: 'study-img',
-      label: 'Học (TKB TUD D2024)',
-      shortLabel: 'TKB Ảnh',
+      label: 'TKB kì 2',
+      shortLabel: 'TKB kì 2',
       group: 'study',
       color: '#6366f1',
       bg: '#eef2ff',
