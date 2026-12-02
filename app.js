@@ -24,9 +24,19 @@
     theme: 'light',
     snapMinutes: 15,
     locked: false,
+    selectedDay: getTodayDayId(),
+    mobileWeekMode: false,
     undoStack: [],
     conflictCursor: 0,
   };
+
+  function isMobileViewport() {
+    return window.innerWidth <= 768;
+  }
+
+  function isDrawerViewport() {
+    return window.innerWidth <= 960;
+  }
 
   // -----------------------------
   // Helpers: Time & Formatting
@@ -103,6 +113,10 @@
     }
     state.events = cloneEvents(window.INITIAL_EVENTS);
     state.notes = CONFIG.DEFAULT_NOTES.map((n) => ({ ...n }));
+    // Trên điện thoại cảm ứng, mặc định khóa kéo thả ở lần mở đầu để tránh kéo nhầm
+    if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
+      state.locked = true;
+    }
   }
 
   function saveState() {
@@ -140,8 +154,10 @@
   }
 
   function updateUndoBtn() {
-    const btn = document.getElementById('undoBtn');
-    btn.disabled = state.undoStack.length === 0;
+    const disabled = state.undoStack.length === 0;
+    document.getElementById('undoBtn').disabled = disabled;
+    const mobUndo = document.getElementById('mobileUndoMenuBtn');
+    if (mobUndo) mobUndo.disabled = disabled;
   }
 
   // -----------------------------
@@ -463,11 +479,14 @@
     // Conflicts
     const conflicts = findConflictPairs(visible);
     const conflictBanner = document.getElementById('conflictBanner');
+    const mobDot = document.getElementById('mobConflictDot');
     if (conflicts.length > 0) {
       conflictBanner.classList.remove('hidden');
       document.getElementById('conflictText').textContent = `${conflicts.length} cặp đang trùng giờ — Bấm để xem`;
+      if (mobDot) mobDot.classList.remove('hidden');
     } else {
       conflictBanner.classList.add('hidden');
+      if (mobDot) mobDot.classList.add('hidden');
     }
 
     // Filters
@@ -537,19 +556,73 @@
     });
   }
 
+  function renderMobileDayBar() {
+    const bar = document.getElementById('mobileDayBar');
+    if (!bar) return;
+
+    const singleDay = isMobileViewport() && !state.mobileWeekMode;
+    document.body.classList.toggle('mobile-single-day', singleDay);
+
+    const visible = getVisibleEvents();
+    const todayId = getTodayDayId();
+
+    bar.innerHTML = '';
+    for (const day of CONFIG.DAYS) {
+      const count = visible.filter((e) => Number(e.day) === day.id).length;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className =
+        'day-pill' +
+        (day.id === todayId ? ' is-today' : '') +
+        (day.id === state.selectedDay ? ' active' : '');
+      const shortLabel = day.id === 8 ? 'CN' : `T${day.id}`;
+      btn.innerHTML = `<span>${shortLabel}</span><span class="day-pill-count">${count}</span>`;
+      btn.addEventListener('click', () => {
+        state.selectedDay = day.id;
+        state.mobileWeekMode = false;
+        renderMobileDayBar();
+      });
+      bar.appendChild(btn);
+    }
+
+    const modeBtn = document.createElement('button');
+    modeBtn.type = 'button';
+    modeBtn.className = 'day-pill day-pill-mode' + (state.mobileWeekMode ? ' active' : '');
+    modeBtn.textContent = state.mobileWeekMode ? '1 ngày' : '7 ngày';
+    modeBtn.addEventListener('click', () => {
+      state.mobileWeekMode = !state.mobileWeekMode;
+      renderMobileDayBar();
+    });
+    bar.appendChild(modeBtn);
+
+    // Đánh dấu cột/tiêu đề ngày đang chọn trên mobile
+    document.querySelectorAll('.day-header').forEach((el) => {
+      el.classList.toggle('mobile-active', Number(el.dataset.dayHeader) === state.selectedDay);
+    });
+    document.querySelectorAll('.day-col').forEach((el) => {
+      el.classList.toggle('mobile-active', Number(el.dataset.day) === state.selectedDay);
+    });
+  }
+
   function renderViewMode() {
     const gridView = document.getElementById('gridView');
     const listView = document.getElementById('listView');
     document.getElementById('viewGridBtn').classList.toggle('active', state.view === 'grid');
     document.getElementById('viewListBtn').classList.toggle('active', state.view === 'list');
+    const mobGrid = document.getElementById('mobNavGrid');
+    const mobList = document.getElementById('mobNavList');
+    if (mobGrid) mobGrid.classList.toggle('active', state.view === 'grid');
+    if (mobList) mobList.classList.toggle('active', state.view === 'list');
 
     if (state.view === 'grid') {
       gridView.classList.remove('hidden');
       listView.classList.add('hidden');
       renderGridEvents();
+      renderMobileDayBar();
     } else {
       gridView.classList.add('hidden');
       listView.classList.remove('hidden');
+      document.body.classList.remove('mobile-single-day');
       renderListView();
     }
   }
@@ -1116,10 +1189,37 @@
       : 'Khóa cố định toàn bộ Lịch học';
   }
 
+  function closeMobileSidebar() {
+    document.getElementById('sidebar').classList.remove('mobile-open');
+    document.getElementById('sidebarBackdrop').classList.add('hidden');
+  }
+
+  function openMobileSidebar() {
+    document.getElementById('sidebar').classList.add('mobile-open');
+    document.getElementById('sidebarBackdrop').classList.remove('hidden');
+  }
+
   function bindUIEvents() {
-    // Sidebar toggle
+    // Sidebar toggle (desktop thu gọn / mobile mở ngăn kéo)
     document.getElementById('toggleSidebarBtn').addEventListener('click', () => {
-      document.getElementById('sidebar').classList.toggle('collapsed');
+      if (isDrawerViewport()) {
+        const isOpen = document.getElementById('sidebar').classList.contains('mobile-open');
+        if (isOpen) closeMobileSidebar();
+        else openMobileSidebar();
+      } else {
+        document.getElementById('sidebar').classList.toggle('collapsed');
+      }
+    });
+    document.getElementById('closeSidebarBtn').addEventListener('click', closeMobileSidebar);
+    document.getElementById('sidebarBackdrop').addEventListener('click', closeMobileSidebar);
+
+    // Mobile Search toggle
+    document.getElementById('mobileSearchBtn').addEventListener('click', () => {
+      const wrap = document.getElementById('topbarSearchWrap');
+      wrap.classList.toggle('mobile-search-open');
+      if (wrap.classList.contains('mobile-search-open')) {
+        document.getElementById('searchInput').focus();
+      }
     });
 
     // Search
@@ -1128,20 +1228,31 @@
       renderAll();
     });
 
-    // View switcher
-    document.getElementById('viewGridBtn').addEventListener('click', () => {
-      state.view = 'grid';
+    // View switcher (desktop & mobile bottom bar)
+    const switchView = (v) => {
+      state.view = v;
       saveState();
       renderViewMode();
-    });
-    document.getElementById('viewListBtn').addEventListener('click', () => {
-      state.view = 'list';
-      saveState();
-      renderViewMode();
+    };
+    document.getElementById('viewGridBtn').addEventListener('click', () => switchView('grid'));
+    document.getElementById('viewListBtn').addEventListener('click', () => switchView('list'));
+    document.getElementById('mobNavGrid').addEventListener('click', () => switchView('grid'));
+    document.getElementById('mobNavList').addEventListener('click', () => switchView('list'));
+    document.getElementById('mobNavAdd').addEventListener('click', () =>
+      openModalForCreate({ day: state.selectedDay })
+    );
+    document.getElementById('mobNavFilter').addEventListener('click', openMobileSidebar);
+    document.getElementById('mobileUndoMenuBtn').addEventListener('click', undo);
+
+    window.addEventListener('resize', () => {
+      if (!isDrawerViewport()) closeMobileSidebar();
+      if (state.view === 'grid') renderMobileDayBar();
     });
 
     // Add button, Lock toggle & Undo
-    document.getElementById('addEventBtn').addEventListener('click', () => openModalForCreate());
+    document.getElementById('addEventBtn').addEventListener('click', () =>
+      openModalForCreate({ day: isMobileViewport() ? state.selectedDay : 2 })
+    );
     document.getElementById('undoBtn').addEventListener('click', undo);
     document.getElementById('lockToggleBtn').addEventListener('click', () => {
       state.locked = !state.locked;
@@ -1184,6 +1295,7 @@
 
     // Conflict banner jump
     document.getElementById('conflictBanner').addEventListener('click', () => {
+      closeMobileSidebar();
       if (state.view !== 'grid') {
         state.view = 'grid';
         renderViewMode();
@@ -1192,6 +1304,11 @@
       if (cards.length === 0) return;
       const target = cards[state.conflictCursor % cards.length];
       state.conflictCursor++;
+      const targetCol = target.closest('.day-col');
+      if (targetCol && isMobileViewport() && !state.mobileWeekMode) {
+        state.selectedDay = Number(targetCol.dataset.day);
+        renderMobileDayBar();
+      }
       target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
       target.classList.remove('conflict-focus');
       void target.offsetWidth;
