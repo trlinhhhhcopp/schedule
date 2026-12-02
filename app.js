@@ -628,6 +628,7 @@
 
         const card = document.createElement('div');
         card.className = 'mday-card' + (conflicts.length ? ' has-conflict' : '');
+        card.dataset.id = ev.id;
         card.style.setProperty('--ev-bg', cat.bg);
         card.style.setProperty('--ev-dark-bg', cat.darkBg);
         card.style.setProperty('--ev-border', cat.border);
@@ -655,7 +656,8 @@
             ${
               ev.locked
                 ? '<button type="button" class="mday-btn mday-btn-edit">Xem / Mở khóa</button>'
-                : `<button type="button" class="mday-btn mday-btn-move">Đổi ngày / giờ</button>
+                : `<span class="mday-drag-grip" title="Giữ kéo thả lên T2–CN để chuyển ngày">⋮⋮ Kéo</span>
+                   <button type="button" class="mday-btn mday-btn-move">Đổi giờ</button>
                    <button type="button" class="mday-btn mday-btn-edit">Sửa</button>
                    <button type="button" class="mday-btn mday-btn-del">Xóa</button>`
             }
@@ -682,7 +684,11 @@
 
         // Bấm vào thẻ mở chi tiết khi đang khóa hoặc trên nội dung
         card.addEventListener('click', (e) => {
-          if (e.target.closest('button')) return;
+          if (e.target.closest('button') || e.target.closest('.mday-drag-grip')) return;
+          if (suppressCardClick) {
+            suppressCardClick = false;
+            return;
+          }
           openModalForEdit(ev.id);
         });
 
@@ -720,6 +726,7 @@
       const count = visible.filter((e) => Number(e.day) === day.id).length;
       const btn = document.createElement('button');
       btn.type = 'button';
+      btn.dataset.day = day.id;
       btn.className =
         'day-pill' +
         (day.id === todayId ? ' is-today' : '') +
@@ -787,6 +794,7 @@
       renderMobileDayBar();
       renderListView();
     }
+    applyLockState();
   }
 
   function renderAll() {
@@ -953,8 +961,89 @@
   // Drag & Drop Engine (Pointer Events)
   // -----------------------------
   const dragTooltip = document.getElementById('dragTooltip');
+  const dragGhost = document.getElementById('dragGhost');
   let activeDrag = null;
   let previewEl = null;
+  let longPressTimer = null;
+  let suppressCardClick = false;
+  let autoScrollRaf = null;
+
+  function clearLongPress() {
+    if (longPressTimer) {
+      clearTimeout(longPressTimer);
+      longPressTimer = null;
+    }
+  }
+
+  function stopAutoScroll() {
+    if (autoScrollRaf) {
+      cancelAnimationFrame(autoScrollRaf);
+      autoScrollRaf = null;
+    }
+  }
+
+  function updateEdgeAutoScroll(clientX, clientY) {
+    stopAutoScroll();
+    const scroller = document.getElementById('calendarScroll');
+    if (!scroller || scroller.offsetParent === null) return;
+    const rect = scroller.getBoundingClientRect();
+    const edge = 48;
+    let dx = 0;
+    let dy = 0;
+    if (clientX < rect.left + edge && clientX >= rect.left - 20) dx = -8;
+    else if (clientX > rect.right - edge && clientX <= rect.right + 20) dx = 8;
+    if (clientY < rect.top + edge && clientY >= rect.top - 20) dy = -8;
+    else if (clientY > rect.bottom - edge && clientY <= rect.bottom + 20) dy = 8;
+
+    if (dx !== 0 || dy !== 0) {
+      const step = () => {
+        if (!activeDrag) return;
+        scroller.scrollLeft += dx;
+        scroller.scrollTop += dy;
+        autoScrollRaf = requestAnimationFrame(step);
+      };
+      autoScrollRaf = requestAnimationFrame(step);
+    }
+  }
+
+  function showDragGhost(ev, clientX, clientY) {
+    const cat = CONFIG.CATEGORIES[ev.category] || CONFIG.CATEGORIES['personal'];
+    dragGhost.style.setProperty('--ev-border', cat.border);
+    dragGhost.style.setProperty('--ev-color', cat.color);
+    dragGhost.innerHTML = `<div class="drag-ghost-time">${ev.startTime} – ${ev.endTime}</div><div class="drag-ghost-title"></div>`;
+    dragGhost.querySelector('.drag-ghost-title').textContent = ev.title;
+    dragGhost.style.left = `${clientX}px`;
+    dragGhost.style.top = `${clientY}px`;
+    dragGhost.classList.remove('hidden');
+  }
+
+  function hideDragGhost() {
+    dragGhost.classList.add('hidden');
+  }
+
+  function clearDayPillHover() {
+    document.querySelectorAll('#mobileDayBar .day-pill.drop-hover').forEach((el) => {
+      el.classList.remove('drop-hover');
+    });
+  }
+
+  function findDayPillAtPoint(clientX, clientY) {
+    const bar = document.getElementById('mobileDayBar');
+    if (!bar || bar.classList.contains('hidden')) return null;
+    const pills = bar.querySelectorAll('.day-pill[data-day]');
+    for (const pill of pills) {
+      const rect = pill.getBoundingClientRect();
+      if (
+        clientX >= rect.left - 4 &&
+        clientX <= rect.right + 4 &&
+        clientY >= rect.top - 14 &&
+        clientY <= rect.bottom + 14
+      ) {
+        return { pill, dayId: Number(pill.dataset.day) };
+      }
+    }
+    return null;
+  }
 
   function removePreview() {
     if (previewEl && previewEl.parentNode) {
@@ -1004,7 +1093,66 @@
 
   function setupPointerInteractions() {
     const dayColumnsEl = document.getElementById('dayColumns');
+    const mobileDayViewEl = document.getElementById('mobileDayView');
     const templateListEl = document.getElementById('templateList');
+
+    // 0. Pointerdown on Mobile Day Cards (kéo trực tiếp bằng tay nắm "⋮⋮ Kéo" hoặc nhấn giữ 260ms)
+    mobileDayViewEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || state.locked) return;
+      if (e.target.closest('button')) return;
+
+      const card = e.target.closest('.mday-card');
+      if (!card) return;
+      const ev = state.events.find((x) => x.id === card.dataset.id);
+      if (!ev || ev.locked) return;
+
+      const hitGrip = Boolean(e.target.closest('.mday-drag-grip'));
+      if (hitGrip) {
+        e.preventDefault();
+        activeDrag = {
+          mode: 'card-pill-drag',
+          ev,
+          card,
+          startX: e.clientX,
+          startY: e.clientY,
+          dropPillDay: null,
+          moved: true,
+        };
+        card.classList.add('dragging');
+        showDragGhost(ev, e.clientX, e.clientY);
+        updateTooltip(e.clientX, e.clientY, 'Kéo lên T2–CN ở trên để chuyển ngày');
+        return;
+      }
+
+      // Nhấn giữ trên thân thẻ 260ms để bắt đầu kéo (nếu vuốt dọc nhanh sẽ cuộn trang bình thường)
+      clearLongPress();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      activeDrag = {
+        mode: 'pending-hold',
+        ev,
+        card,
+        startX,
+        startY,
+      };
+      longPressTimer = setTimeout(() => {
+        if (!activeDrag || activeDrag.mode !== 'pending-hold') return;
+        suppressCardClick = true;
+        if (navigator.vibrate) navigator.vibrate(18);
+        activeDrag = {
+          mode: 'card-pill-drag',
+          ev,
+          card,
+          startX,
+          startY,
+          dropPillDay: null,
+          moved: true,
+        };
+        card.classList.add('dragging');
+        showDragGhost(ev, startX, startY);
+        updateTooltip(startX, startY, 'Kéo lên T2–CN ở trên để chuyển ngày');
+      }, 260);
+    });
 
     // 1. Pointerdown on Calendar (Event Move, Event Resize, Empty Slot Create)
     dayColumnsEl.addEventListener('pointerdown', (e) => {
@@ -1042,14 +1190,14 @@
         return;
       }
 
-      // Move event card (trên cảm ứng chỉ kéo qua tay nắm ⋮⋮ để không cấn cuộn trang)
+      // Move event card (trên cảm ứng: kéo bằng tay nắm ⋮⋮ hoặc nhấn giữ 260ms; trên chuột: kéo mọi chỗ)
       const card = e.target.closest('.event-card');
       if (card) {
         const ev = state.events.find((x) => x.id === card.dataset.id);
         if (!ev) return;
         const isTouch = e.pointerType === 'touch';
         const hitGrip = Boolean(e.target.closest('.event-drag-grip'));
-        if (state.locked || ev.locked || (isTouch && !hitGrip)) {
+        if (state.locked || ev.locked) {
           activeDrag = {
             mode: 'tap',
             ev,
@@ -1060,6 +1208,41 @@
           return;
         }
         const rect = card.getBoundingClientRect();
+        if (isTouch && !hitGrip) {
+          clearLongPress();
+          const startX = e.clientX;
+          const startY = e.clientY;
+          activeDrag = {
+            mode: 'tap',
+            ev,
+            card,
+            rect,
+            startX,
+            startY,
+            moved: false,
+          };
+          longPressTimer = setTimeout(() => {
+            if (!activeDrag || activeDrag.mode !== 'tap' || activeDrag.moved) return;
+            if (navigator.vibrate) navigator.vibrate(18);
+            activeDrag = {
+              mode: 'move',
+              ev,
+              card,
+              startX,
+              startY,
+              offsetY: startY - rect.top,
+              duration: toMinutes(ev.endTime) - toMinutes(ev.startTime),
+              targetDay: Number(ev.day),
+              targetStart: toMinutes(ev.startTime),
+              dropPillDay: null,
+              moved: true,
+            };
+            card.classList.add('dragging');
+            showDragGhost(ev, startX, startY);
+            updateTooltip(startX, startY, 'Kéo đổi giờ hoặc thả lên T2–CN');
+          }, 260);
+          return;
+        }
 
         activeDrag = {
           mode: 'move',
@@ -1071,6 +1254,7 @@
           duration: toMinutes(ev.endTime) - toMinutes(ev.startTime),
           targetDay: Number(ev.day),
           targetStart: toMinutes(ev.startTime),
+          dropPillDay: null,
           moved: false,
         };
         return;
@@ -1133,9 +1317,37 @@
       if (!activeDrag) return;
       const step = e.shiftKey ? 5 : state.snapMinutes;
 
+      if (activeDrag.mode === 'pending-hold') {
+        if (Math.hypot(e.clientX - activeDrag.startX, e.clientY - activeDrag.startY) > 8) {
+          clearLongPress();
+          activeDrag = null;
+        }
+        return;
+      }
+
       if (activeDrag.mode === 'tap') {
         if (Math.hypot(e.clientX - activeDrag.startX, e.clientY - activeDrag.startY) > 6) {
+          clearLongPress();
           activeDrag.moved = true;
+        }
+        return;
+      }
+
+      if (activeDrag.mode === 'card-pill-drag') {
+        showDragGhost(activeDrag.ev, e.clientX, e.clientY);
+        clearDayPillHover();
+        const pillHit = findDayPillAtPoint(e.clientX, e.clientY);
+        if (pillHit) {
+          pillHit.pill.classList.add('drop-hover');
+          activeDrag.dropPillDay = pillHit.dayId;
+          updateTooltip(
+            e.clientX,
+            e.clientY,
+            `Thả để chuyển sang ${getDayObj(pillHit.dayId).short} (${activeDrag.ev.startTime}–${activeDrag.ev.endTime})`
+          );
+        } else {
+          activeDrag.dropPillDay = null;
+          updateTooltip(e.clientX, e.clientY, 'Kéo lên thanh T2–CN phía trên để chuyển ngày');
         }
         return;
       }
@@ -1146,6 +1358,27 @@
           activeDrag.card.classList.add('dragging');
         }
         if (!activeDrag.moved) return;
+
+        if (isMobileViewport()) {
+          showDragGhost(activeDrag.ev, e.clientX, e.clientY);
+        }
+
+        clearDayPillHover();
+        const pillHit = findDayPillAtPoint(e.clientX, e.clientY);
+        if (pillHit) {
+          pillHit.pill.classList.add('drop-hover');
+          activeDrag.dropPillDay = pillHit.dayId;
+          removePreview();
+          stopAutoScroll();
+          updateTooltip(
+            e.clientX,
+            e.clientY,
+            `Thả để chuyển sang ${getDayObj(pillHit.dayId).short} (${activeDrag.ev.startTime}–${activeDrag.ev.endTime})`
+          );
+          return;
+        }
+        activeDrag.dropPillDay = null;
+        updateEdgeAutoScroll(e.clientX, e.clientY);
 
         const hit = findDayColAtPoint(e.clientX, e.clientY);
         if (hit) {
@@ -1208,19 +1441,51 @@
 
     // 4. Global Pointerup
     window.addEventListener('pointerup', () => {
+      clearLongPress();
+      stopAutoScroll();
+      clearDayPillHover();
+      hideDragGhost();
       if (!activeDrag) return;
       const drag = activeDrag;
       activeDrag = null;
       removePreview();
       hideTooltip();
 
+      if (drag.mode === 'pending-hold') return;
+
       if (drag.mode === 'tap') {
         if (!drag.moved) openModalForEdit(drag.ev.id);
         return;
       }
 
+      if (drag.mode === 'card-pill-drag') {
+        drag.card.classList.remove('dragging');
+        if (drag.dropPillDay && Number(drag.ev.day) !== drag.dropPillDay) {
+          pushUndo();
+          drag.ev.day = drag.dropPillDay;
+          state.selectedDay = drag.dropPillDay;
+          saveState();
+          renderAll();
+          showToast(`Đã kéo "${drag.ev.title}" sang ${getDayObj(drag.dropPillDay).short} (${drag.ev.startTime}–${drag.ev.endTime})`, true);
+        }
+        return;
+      }
+
       if (drag.mode === 'move') {
         drag.card.classList.remove('dragging');
+        if (drag.dropPillDay) {
+          if (Number(drag.ev.day) !== drag.dropPillDay) {
+            pushUndo();
+            drag.ev.day = drag.dropPillDay;
+            if (isMobileViewport() && state.mobileLayoutMode !== 'week') {
+              state.selectedDay = drag.dropPillDay;
+            }
+            saveState();
+            renderAll();
+            showToast(`Đã kéo "${drag.ev.title}" sang ${getDayObj(drag.dropPillDay).short} (${drag.ev.startTime}–${drag.ev.endTime})`, true);
+          }
+          return;
+        }
         if (!drag.moved) {
           openModalForEdit(drag.ev.id);
           return;
@@ -1288,6 +1553,10 @@
 
     // 5. Global Pointercancel (tránh kẹt khi vuốt cuộn trang trên điện thoại)
     window.addEventListener('pointercancel', () => {
+      clearLongPress();
+      stopAutoScroll();
+      clearDayPillHover();
+      hideDragGhost();
       if (!activeDrag) return;
       if (activeDrag.card) activeDrag.card.classList.remove('dragging');
       activeDrag = null;
@@ -1351,6 +1620,10 @@
     document.getElementById('lockStudyLabel').textContent = areAllStudyLocked()
       ? 'Mở khóa toàn bộ Lịch học'
       : 'Khóa cố định toàn bộ Lịch học';
+    const hint = document.getElementById('mobileLockHint');
+    if (hint) {
+      hint.classList.toggle('hidden', !(state.locked && isMobileViewport() && state.view === 'grid'));
+    }
   }
 
   function closeMobileSidebar() {
@@ -1432,8 +1705,14 @@
       showToast(
         state.locked
           ? 'Đã khóa kéo thả — lướt xem thoải mái không sợ kéo nhầm'
-          : 'Đã mở khóa — có thể kéo thả sắp xếp lịch'
+          : 'Đã mở khóa — kéo nút ⋮⋮ Kéo hoặc giữ thẻ để di chuyển'
       );
+    });
+    document.getElementById('mobileQuickUnlockBtn').addEventListener('click', () => {
+      state.locked = false;
+      saveState();
+      applyLockState();
+      showToast('Đã mở khóa — kéo nút ⋮⋮ Kéo hoặc giữ thẻ để di chuyển');
     });
 
     // Quick filter presets

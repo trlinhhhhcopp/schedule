@@ -154,6 +154,10 @@
       <main class="main-content">
         <!-- Mobile Day Bar (shared between Day Cards & Grid on mobile) -->
         <div id="mobileDayBar" class="mobile-day-bar"></div>
+        <div id="mobileLockHint" class="mobile-lock-hint hidden">
+          <span>Đang khóa kéo thả để lướt không nhầm</span>
+          <button id="mobileQuickUnlockBtn" type="button">Mở khóa ngay</button>
+        </div>
 
         <!-- Mobile Readable Day Cards View -->
         <div id="mobileDayView" class="mobile-day-view hidden"></div>
@@ -347,6 +351,9 @@
       </div>
     </div>
   </div>
+
+  <!-- Floating Drag Ghost (for cross-day / mobile drags) -->
+  <div id="dragGhost" class="drag-ghost hidden"></div>
 
   <!-- Drag Ghost Tooltip -->
   <div id="dragTooltip" class="drag-tooltip hidden"></div>
