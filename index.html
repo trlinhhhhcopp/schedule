@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quản Lý Lịch Học &amp; Đi Làm — TUD D2024</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="toggleSidebarBtn" class="icon-btn" title="Ẩn/hiện thanh bên" aria-label="Ẩn/hiện thanh bên">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <div class="brand">
+          <div class="brand-badge">TUD</div>
+          <div>
+            <h1 class="brand-title">Lịch Học &amp; Đi Làm</h1>
+            <p class="brand-sub">Lớp TUD D2024 • Thời khóa biểu &amp; Gia sư</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <div class="search-box">
+          <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input id="searchInput" type="search" placeholder="Tìm môn học, GV, phòng, học sinh..." autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="view-switcher" role="group" aria-label="Chế độ xem">
+          <button id="viewGridBtn" class="view-btn active" data-view="grid">Lịch tuần</button>
+          <button id="viewListBtn" class="view-btn" data-view="list">Danh sách</button>
+        </div>
+
+        <button id="undoBtn" class="btn btn-ghost" disabled title="Hoàn tác (Ctrl+Z)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+          <span>Hoàn tác</span>
+        </button>
+
+        <button id="addEventBtn" class="btn btn-primary">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          <span>Thêm lịch</span>
+        </button>
+
+        <div class="dropdown-wrap">
+          <button id="moreMenuBtn" class="icon-btn" title="Tùy chọn &amp; Sao lưu" aria-label="Tùy chọn">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>
+          </button>
+          <div id="moreMenu" class="dropdown-menu hidden">
+            <button id="toggleThemeBtn" class="dropdown-item">
+              <span id="themeLabel">Chế độ tối (Dark mode)</span>
+            </button>
+            <button id="toggleSnapBtn" class="dropdown-item">
+              <span id="snapLabel">Kéo thả: Bước 15 phút</span>
+            </button>
+            <div class="dropdown-divider"></div>
+            <button id="exportJsonBtn" class="dropdown-item">Xuất sao lưu (.json)</button>
+            <button id="importJsonBtn" class="dropdown-item">Nhập sao lưu (.json)</button>
+            <button id="printBtn" class="dropdown-item">In thời khóa biểu</button>
+            <div class="dropdown-divider"></div>
+            <button id="resetDataBtn" class="dropdown-item danger">Khôi phục lịch gốc</button>
+          </div>
+          <input id="importFileInput" type="file" accept=".json,application/json" hidden />
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Body -->
+    <div class="workspace">
+      <!-- Sidebar -->
+      <aside id="sidebar" class="sidebar">
+        <!-- Stats Card -->
+        <section class="panel">
+          <h2 class="panel-title">Tổng quan tuần</h2>
+          <div class="stats-grid">
+            <div class="stat-card stat-study">
+              <div class="stat-value" id="statStudyHours">0h</div>
+              <div class="stat-label">Giờ học (<span id="statStudyCount">0</span> buổi)</div>
+            </div>
+            <div class="stat-card stat-work">
+              <div class="stat-value" id="statWorkHours">0h</div>
+              <div class="stat-label">Đi làm (<span id="statWorkCount">0</span> ca)</div>
+            </div>
+          </div>
+          <button id="conflictBanner" class="conflict-banner hidden" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <span id="conflictText">0 cặp trùng lịch</span>
+          </button>
+        </section>
+
+        <!-- Category Filters -->
+        <section class="panel">
+          <div class="panel-header-row">
+            <h2 class="panel-title">Nguồn &amp; Phân loại</h2>
+            <button id="showAllFiltersBtn" class="link-btn" type="button">Hiện tất cả</button>
+          </div>
+          <div id="filterList" class="filter-list"></div>
+          <div class="quick-filter-pills">
+            <button class="pill-btn" data-preset="all" type="button">Tất cả</button>
+            <button class="pill-btn" data-preset="study" type="button">Chỉ lịch học</button>
+            <button class="pill-btn" data-preset="work" type="button">Chỉ gia sư</button>
+          </div>
+        </section>
+
+        <!-- Drag & Drop Templates -->
+        <section class="panel">
+          <h2 class="panel-title">Kéo thả nhanh vào lịch</h2>
+          <p class="panel-hint">Kéo mẫu dưới đây thả vào ô giờ bất kỳ trên lịch, hoặc bấm trực tiếp vào ô trống để thêm.</p>
+          <div id="templateList" class="template-list"></div>
+        </section>
+
+        <!-- Notes & Habits -->
+        <section class="panel">
+          <div class="panel-header-row">
+            <h2 class="panel-title">Ghi chú &amp; Thói quen</h2>
+          </div>
+          <form id="noteForm" class="note-form">
+            <input id="noteInput" type="text" placeholder="Thêm ghi chú (vd: Tập thể dục)..." maxlength="120" />
+            <button type="submit" class="btn btn-sm">+</button>
+          </form>
+          <ul id="notesList" class="notes-list"></ul>
+        </section>
+      </aside>
+
+      <!-- Main Calendar / List Area -->
+      <main class="main-content">
+        <!-- Grid View -->
+        <div id="gridView" class="calendar-wrapper">
+          <div id="calendarHeader" class="calendar-header">
+            <div class="time-col-header">Giờ / Tiết</div>
+            <!-- Day headers injected by JS -->
+          </div>
+          <div id="calendarScroll" class="calendar-scroll">
+            <div id="calendarBody" class="calendar-body">
+              <div id="timeAxis" class="time-axis"></div>
+              <div id="dayColumns" class="day-columns"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- List / Agenda View -->
+        <div id="listView" class="list-view hidden"></div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Add / Edit Event Modal -->
+  <div id="eventModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modalTitle">Thêm lịch mới</h3>
+        <button id="closeModalBtn" class="icon-btn" type="button" aria-label="Đóng">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <form id="eventForm" class="modal-body">
+        <input type="hidden" id="eventId" />
+
+        <div class="form-group">
+          <label for="eventTitle">Tên môn học / Công việc <span class="req">*</span></label>
+          <input id="eventTitle" type="text" required placeholder="VD: Lập trình Web, Gia sư Minh Anh..." />
+        </div>
+
+        <div class="form-group">
+          <label>Phân loại</label>
+          <div id="categorySelector" class="category-selector"></div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="eventDay">Thứ trong tuần</label>
+            <select id="eventDay"></select>
+          </div>
+          <div class="form-group">
+            <label for="caPresetSelect">Chọn nhanh Ca / Tiết</label>
+            <select id="caPresetSelect">
+              <option value="">-- Tùy chỉnh giờ --</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="eventStart">Bắt đầu <span class="req">*</span></label>
+            <input id="eventStart" type="time" required min="06:00" max="23:45" />
+          </div>
+          <div class="form-group">
+            <label for="eventEnd">Kết thúc <span class="req">*</span></label>
+            <input id="eventEnd" type="time" required min="06:15" max="23:55" />
+          </div>
+        </div>
+
+        <div id="modalConflictWarn" class="modal-conflict-warn hidden"></div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="eventPerson">Giảng viên / Học sinh</label>
+            <input id="eventPerson" type="text" placeholder="VD: GV: Hoàng Thị Mai / HS: Đức" />
+          </div>
+          <div class="form-group">
+            <label for="eventLocation">Phòng / Địa điểm</label>
+            <input id="eventLocation" type="text" placeholder="VD: CS2-B-404 / Online" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="eventNotes">Ghi chú thêm</label>
+          <textarea id="eventNotes" rows="2" placeholder="Số tiết, mã lớp, số điện thoại, nội dung cần chuẩn bị..."></textarea>
+        </div>
+
+        <div class="modal-footer">
+          <div class="modal-footer-left">
+            <button id="deleteEventBtn" type="button" class="btn btn-danger hidden">Xóa</button>
+            <button id="duplicateEventBtn" type="button" class="btn btn-ghost hidden">Nhân bản</button>
+          </div>
+          <div class="modal-footer-right">
+            <button id="cancelModalBtn" type="button" class="btn btn-ghost">Hủy</button>
+            <button type="submit" class="btn btn-primary">Lưu lịch</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Drag Ghost Tooltip -->
+  <div id="dragTooltip" class="drag-tooltip hidden"></div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
