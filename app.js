@@ -25,7 +25,7 @@
     snapMinutes: 15,
     locked: false,
     selectedDay: getTodayDayId(),
-    mobileWeekMode: false,
+    mobileLayoutMode: 'cards', // 'cards' | 'timeline' | 'week'
     undoStack: [],
     conflictCursor: 0,
   };
@@ -384,6 +384,7 @@
             <div class="event-badges">
               ${lockIconHtml}
               ${hasConflict ? '<span class="conflict-pill" title="Trùng giờ với lịch khác">Trùng</span>' : ''}
+              <span class="event-drag-grip" title="Kéo để di chuyển">⋮⋮</span>
               <button class="event-quick-del" type="button" title="Xóa lịch" aria-label="Xóa">×</button>
             </div>
           </div>
@@ -556,12 +557,160 @@
     });
   }
 
+  function renderMobileDayCards() {
+    const container = document.getElementById('mobileDayView');
+    if (!container) return;
+
+    const dayObj = getDayObj(state.selectedDay);
+    const visible = getVisibleEvents()
+      .filter((e) => Number(e.day) === state.selectedDay)
+      .sort((a, b) => toMinutes(a.startTime) - toMinutes(b.startTime));
+
+    const totalMins = visible.reduce((acc, e) => acc + (toMinutes(e.endTime) - toMinutes(e.startTime)), 0);
+
+    // Tìm các lịch bị trùng với từng sự kiện trong ngày
+    const overlapMap = new Map();
+    for (let i = 0; i < visible.length; i++) {
+      for (let j = i + 1; j < visible.length; j++) {
+        if (toMinutes(visible[j].startTime) < toMinutes(visible[i].endTime)) {
+          if (!overlapMap.has(visible[i].id)) overlapMap.set(visible[i].id, []);
+          if (!overlapMap.has(visible[j].id)) overlapMap.set(visible[j].id, []);
+          overlapMap.get(visible[i].id).push(visible[j]);
+          overlapMap.get(visible[j].id).push(visible[i]);
+        }
+      }
+    }
+
+    container.innerHTML = '';
+
+    const summary = document.createElement('div');
+    summary.className = 'mday-summary-bar';
+    summary.innerHTML = `
+      <div>
+        <div class="mday-summary-title">${dayObj.full}${dayObj.id === getTodayDayId() ? ' (Hôm nay)' : ''}</div>
+        <div class="mday-summary-sub">${visible.length ? `${visible.length} lịch • Tổng ${formatHours(totalMins)}` : 'Hôm nay chưa có lịch'}</div>
+      </div>
+      <button type="button" class="btn btn-ghost" id="mdaySwitchTimelineBtn" style="height:34px;padding:0 10px;font-size:12px;">Xem khung giờ</button>
+    `;
+    summary.querySelector('#mdaySwitchTimelineBtn').addEventListener('click', () => {
+      state.mobileLayoutMode = 'timeline';
+      renderViewMode();
+    });
+    container.appendChild(summary);
+
+    if (visible.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'mday-empty';
+      empty.innerHTML = `
+        <div style="font-weight:700;margin-bottom:6px;">Không có lịch nào trong ${dayObj.full}</div>
+        <div style="font-size:12.5px;margin-bottom:12px;">Bấm nút Thêm bên dưới để tạo buổi học hoặc ca gia sư mới.</div>
+      `;
+      container.appendChild(empty);
+      return;
+    }
+
+    const sessions = [
+      { key: 'morning', label: 'Buổi sáng (trước 12:00)', items: visible.filter((e) => toMinutes(e.startTime) < 12 * 60) },
+      { key: 'afternoon', label: 'Buổi chiều (12:00 – 18:00)', items: visible.filter((e) => toMinutes(e.startTime) >= 12 * 60 && toMinutes(e.startTime) < 18 * 60) },
+      { key: 'evening', label: 'Buổi tối (từ 18:00)', items: visible.filter((e) => toMinutes(e.startTime) >= 18 * 60) },
+    ];
+
+    for (const sec of sessions) {
+      if (sec.items.length === 0) continue;
+      const sectionEl = document.createElement('section');
+      sectionEl.className = 'mday-section';
+      sectionEl.innerHTML = `<div class="mday-section-title"><span>${sec.label}</span><span>${sec.items.length} buổi</span></div>`;
+
+      for (const ev of sec.items) {
+        const cat = CONFIG.CATEGORIES[ev.category] || CONFIG.CATEGORIES['personal'];
+        const dur = toMinutes(ev.endTime) - toMinutes(ev.startTime);
+        const conflicts = overlapMap.get(ev.id) || [];
+
+        const card = document.createElement('div');
+        card.className = 'mday-card' + (conflicts.length ? ' has-conflict' : '');
+        card.style.setProperty('--ev-bg', cat.bg);
+        card.style.setProperty('--ev-dark-bg', cat.darkBg);
+        card.style.setProperty('--ev-border', cat.border);
+        card.style.setProperty('--ev-color', cat.color);
+
+        const lockHtml = ev.locked
+          ? '<span class="lock-badge" title="Đã khóa"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>'
+          : '';
+
+        card.innerHTML = `
+          <div class="mday-card-top">
+            <div>
+              <span class="mday-time">${ev.startTime} – ${ev.endTime}</span>
+              <span class="mday-dur">(${formatHours(dur)})</span>
+            </div>
+            <div class="mday-badges">
+              ${lockHtml}
+              <span class="mday-cat-pill">${cat.shortLabel}</span>
+            </div>
+          </div>
+          <div class="mday-title"></div>
+          <div class="mday-meta"></div>
+          ${conflicts.length ? `<div class="mday-conflict-box"></div>` : ''}
+          <div class="mday-actions ${ev.locked ? '' : 'mday-actions-unlocked-only'}">
+            ${
+              ev.locked
+                ? '<button type="button" class="mday-btn mday-btn-edit">Xem / Mở khóa</button>'
+                : `<button type="button" class="mday-btn mday-btn-move">Đổi ngày / giờ</button>
+                   <button type="button" class="mday-btn mday-btn-edit">Sửa</button>
+                   <button type="button" class="mday-btn mday-btn-del">Xóa</button>`
+            }
+          </div>
+        `;
+
+        card.querySelector('.mday-title').textContent = ev.title;
+
+        const metaEl = card.querySelector('.mday-meta');
+        const lines = [];
+        if (ev.location) lines.push(`Phòng / Nơi: ${ev.location}`);
+        if (ev.person) lines.push(ev.person);
+        if (ev.notes) lines.push(ev.notes);
+        for (const l of lines) {
+          const d = document.createElement('div');
+          d.textContent = l;
+          metaEl.appendChild(d);
+        }
+
+        if (conflicts.length) {
+          const names = conflicts.map((c) => `${c.title} (${c.startTime}–${c.endTime})`).join(', ');
+          card.querySelector('.mday-conflict-box').textContent = `Trùng giờ với: ${names}`;
+        }
+
+        // Bấm vào thẻ mở chi tiết khi đang khóa hoặc trên nội dung
+        card.addEventListener('click', (e) => {
+          if (e.target.closest('button')) return;
+          openModalForEdit(ev.id);
+        });
+
+        const moveBtn = card.querySelector('.mday-btn-move');
+        if (moveBtn) moveBtn.addEventListener('click', () => openQuickMoveModal(ev.id));
+
+        const editBtn = card.querySelector('.mday-btn-edit');
+        if (editBtn) editBtn.addEventListener('click', () => openModalForEdit(ev.id));
+
+        const delBtn = card.querySelector('.mday-btn-del');
+        if (delBtn) delBtn.addEventListener('click', () => deleteEventById(ev.id));
+
+        sectionEl.appendChild(card);
+      }
+
+      container.appendChild(sectionEl);
+    }
+  }
+
   function renderMobileDayBar() {
     const bar = document.getElementById('mobileDayBar');
     if (!bar) return;
 
-    const singleDay = isMobileViewport() && !state.mobileWeekMode;
-    document.body.classList.toggle('mobile-single-day', singleDay);
+    const showBar = isMobileViewport() && state.view === 'grid';
+    bar.classList.toggle('hidden', !showBar);
+
+    const singleTimeline = isMobileViewport() && state.view === 'grid' && state.mobileLayoutMode === 'timeline';
+    document.body.classList.toggle('mobile-single-day', singleTimeline);
 
     const visible = getVisibleEvents();
     const todayId = getTodayDayId();
@@ -579,19 +728,22 @@
       btn.innerHTML = `<span>${shortLabel}</span><span class="day-pill-count">${count}</span>`;
       btn.addEventListener('click', () => {
         state.selectedDay = day.id;
-        state.mobileWeekMode = false;
-        renderMobileDayBar();
+        if (state.mobileLayoutMode === 'week') state.mobileLayoutMode = 'cards';
+        renderViewMode();
       });
       bar.appendChild(btn);
     }
 
+    const modeLabels = { cards: 'Dạng thẻ', timeline: 'Khung giờ', week: '7 ngày' };
+    const nextModes = { cards: 'timeline', timeline: 'week', week: 'cards' };
     const modeBtn = document.createElement('button');
     modeBtn.type = 'button';
-    modeBtn.className = 'day-pill day-pill-mode' + (state.mobileWeekMode ? ' active' : '');
-    modeBtn.textContent = state.mobileWeekMode ? '1 ngày' : '7 ngày';
+    modeBtn.className = 'day-pill day-pill-mode' + (state.mobileLayoutMode !== 'cards' ? ' active' : '');
+    modeBtn.textContent = modeLabels[state.mobileLayoutMode];
+    modeBtn.title = 'Đổi kiểu hiển thị: Dạng thẻ / Khung giờ / 7 ngày';
     modeBtn.addEventListener('click', () => {
-      state.mobileWeekMode = !state.mobileWeekMode;
-      renderMobileDayBar();
+      state.mobileLayoutMode = nextModes[state.mobileLayoutMode];
+      renderViewMode();
     });
     bar.appendChild(modeBtn);
 
@@ -605,6 +757,7 @@
   }
 
   function renderViewMode() {
+    const mobileDayView = document.getElementById('mobileDayView');
     const gridView = document.getElementById('gridView');
     const listView = document.getElementById('listView');
     document.getElementById('viewGridBtn').classList.toggle('active', state.view === 'grid');
@@ -615,14 +768,23 @@
     if (mobList) mobList.classList.toggle('active', state.view === 'list');
 
     if (state.view === 'grid') {
-      gridView.classList.remove('hidden');
       listView.classList.add('hidden');
-      renderGridEvents();
+      if (isMobileViewport() && state.mobileLayoutMode === 'cards') {
+        gridView.classList.add('hidden');
+        mobileDayView.classList.remove('hidden');
+        renderMobileDayCards();
+      } else {
+        mobileDayView.classList.add('hidden');
+        gridView.classList.remove('hidden');
+        renderGridEvents();
+      }
       renderMobileDayBar();
     } else {
+      mobileDayView.classList.add('hidden');
       gridView.classList.add('hidden');
       listView.classList.remove('hidden');
       document.body.classList.remove('mobile-single-day');
+      renderMobileDayBar();
       renderListView();
     }
   }
@@ -880,12 +1042,14 @@
         return;
       }
 
-      // Move event card (hoặc chạm để mở xem/sửa khi đang khóa)
+      // Move event card (trên cảm ứng chỉ kéo qua tay nắm ⋮⋮ để không cấn cuộn trang)
       const card = e.target.closest('.event-card');
       if (card) {
         const ev = state.events.find((x) => x.id === card.dataset.id);
         if (!ev) return;
-        if (state.locked || ev.locked) {
+        const isTouch = e.pointerType === 'touch';
+        const hitGrip = Boolean(e.target.closest('.event-drag-grip'));
+        if (state.locked || ev.locked || (isTouch && !hitGrip)) {
           activeDrag = {
             mode: 'tap',
             ev,
@@ -1244,9 +1408,16 @@
     document.getElementById('mobNavFilter').addEventListener('click', openMobileSidebar);
     document.getElementById('mobileUndoMenuBtn').addEventListener('click', undo);
 
+    let lastMobile = isMobileViewport();
     window.addEventListener('resize', () => {
       if (!isDrawerViewport()) closeMobileSidebar();
-      if (state.view === 'grid') renderMobileDayBar();
+      const nowMobile = isMobileViewport();
+      if (nowMobile !== lastMobile) {
+        lastMobile = nowMobile;
+        renderViewMode();
+      } else if (state.view === 'grid') {
+        renderMobileDayBar();
+      }
     });
 
     // Add button, Lock toggle & Undo
@@ -1298,21 +1469,29 @@
       closeMobileSidebar();
       if (state.view !== 'grid') {
         state.view = 'grid';
-        renderViewMode();
       }
-      const cards = Array.from(document.querySelectorAll('.event-card.has-conflict'));
-      if (cards.length === 0) return;
-      const target = cards[state.conflictCursor % cards.length];
+      const pairs = findConflictPairs(getVisibleEvents());
+      if (pairs.length === 0) return;
+      const flat = pairs.flat();
+      const targetEv = flat[state.conflictCursor % flat.length];
       state.conflictCursor++;
-      const targetCol = target.closest('.day-col');
-      if (targetCol && isMobileViewport() && !state.mobileWeekMode) {
-        state.selectedDay = Number(targetCol.dataset.day);
-        renderMobileDayBar();
+
+      if (isMobileViewport() && state.mobileLayoutMode !== 'week') {
+        state.selectedDay = Number(targetEv.day);
       }
-      target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
-      target.classList.remove('conflict-focus');
-      void target.offsetWidth;
-      target.classList.add('conflict-focus');
+      renderViewMode();
+
+      const selector =
+        isMobileViewport() && state.mobileLayoutMode === 'cards'
+          ? '.mday-card.has-conflict'
+          : `.event-card[data-id="${targetEv.id}"]`;
+      const targetEl = document.querySelector(selector);
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+        targetEl.classList.remove('conflict-focus');
+        void targetEl.offsetWidth;
+        targetEl.classList.add('conflict-focus');
+      }
     });
 
     // Notes form
@@ -1519,9 +1698,139 @@
           e.preventDefault();
           undo();
         }
-      } else if (e.key === 'Escape' && !modalBackdrop.classList.contains('hidden')) {
-        closeModal();
+      } else if (e.key === 'Escape') {
+        if (!modalBackdrop.classList.contains('hidden')) closeModal();
+        if (!document.getElementById('quickMoveModal').classList.contains('hidden')) closeQuickMoveModal();
       }
+    });
+  }
+
+  // -----------------------------
+  // Quick Move Modal (Đổi ngày / giờ 1 chạm)
+  // -----------------------------
+  const qmModal = document.getElementById('quickMoveModal');
+  let qmTargetId = null;
+  let qmSelectedDay = 2;
+
+  function checkQuickMoveConflicts() {
+    const sStr = document.getElementById('qmStart').value;
+    const eStr = document.getElementById('qmEnd').value;
+    const warnEl = document.getElementById('qmConflictWarn');
+    if (!sStr || !eStr) {
+      warnEl.classList.add('hidden');
+      return;
+    }
+    const s = toMinutes(sStr);
+    const e = toMinutes(eStr);
+    if (e <= s) {
+      warnEl.textContent = 'Giờ kết thúc phải sau giờ bắt đầu.';
+      warnEl.classList.remove('hidden');
+      return;
+    }
+    const overlaps = state.events.filter((ev) => {
+      if (ev.id === qmTargetId || Number(ev.day) !== qmSelectedDay) return false;
+      return toMinutes(ev.startTime) < e && toMinutes(ev.endTime) > s;
+    });
+    if (overlaps.length > 0) {
+      const names = overlaps.map((o) => `"${o.title}" (${o.startTime}–${o.endTime})`).join(', ');
+      warnEl.textContent = `Cảnh báo: Sẽ trùng giờ với ${names}`;
+      warnEl.classList.remove('hidden');
+    } else {
+      warnEl.classList.add('hidden');
+    }
+  }
+
+  function renderQuickMoveDayPills() {
+    const box = document.getElementById('qmDayPills');
+    box.innerHTML = '';
+    for (const day of CONFIG.DAYS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'qm-day-pill' + (day.id === qmSelectedDay ? ' selected' : '');
+      btn.textContent = day.id === 8 ? 'CN' : `T${day.id}`;
+      btn.addEventListener('click', () => {
+        qmSelectedDay = day.id;
+        renderQuickMoveDayPills();
+        checkQuickMoveConflicts();
+      });
+      box.appendChild(btn);
+    }
+  }
+
+  function openQuickMoveModal(id) {
+    const ev = state.events.find((x) => x.id === id);
+    if (!ev) return;
+    qmTargetId = ev.id;
+    qmSelectedDay = Number(ev.day);
+    document.getElementById('quickMoveSub').textContent = `${ev.title} • Hiện tại: ${getDayObj(ev.day).short} (${ev.startTime}–${ev.endTime})`;
+    document.getElementById('qmStart').value = ev.startTime;
+    document.getElementById('qmEnd').value = ev.endTime;
+    renderQuickMoveDayPills();
+    checkQuickMoveConflicts();
+    qmModal.classList.remove('hidden');
+  }
+
+  function closeQuickMoveModal() {
+    qmModal.classList.add('hidden');
+    qmTargetId = null;
+  }
+
+  function bindQuickMoveEvents() {
+    document.getElementById('closeQuickMoveBtn').addEventListener('click', closeQuickMoveModal);
+    document.getElementById('qmCancelBtn').addEventListener('click', closeQuickMoveModal);
+    qmModal.addEventListener('click', (e) => {
+      if (e.target === qmModal) closeQuickMoveModal();
+    });
+
+    document.querySelectorAll('#quickMoveModal .qm-chip[data-nudge]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const delta = Number(btn.dataset.nudge);
+        const s = toMinutes(document.getElementById('qmStart').value);
+        const e = toMinutes(document.getElementById('qmEnd').value);
+        const dur = Math.max(20, e - s);
+        const newS = Math.max(CONFIG.START_MIN, Math.min(CONFIG.END_MIN - dur, s + delta));
+        document.getElementById('qmStart').value = toHHMM(newS);
+        document.getElementById('qmEnd').value = toHHMM(newS + dur);
+        checkQuickMoveConflicts();
+      });
+    });
+
+    document.querySelectorAll('#quickMoveModal .qm-chip[data-start]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const s = toMinutes(document.getElementById('qmStart').value);
+        const e = toMinutes(document.getElementById('qmEnd').value);
+        const dur = Math.max(20, e - s);
+        const newS = toMinutes(btn.dataset.start);
+        document.getElementById('qmStart').value = toHHMM(newS);
+        document.getElementById('qmEnd').value = toHHMM(Math.min(CONFIG.END_MIN, newS + dur));
+        checkQuickMoveConflicts();
+      });
+    });
+
+    ['qmStart', 'qmEnd'].forEach((id) => {
+      document.getElementById(id).addEventListener('change', checkQuickMoveConflicts);
+    });
+
+    document.getElementById('qmSaveBtn').addEventListener('click', () => {
+      const ev = state.events.find((x) => x.id === qmTargetId);
+      if (!ev) return;
+      const startTime = document.getElementById('qmStart').value;
+      const endTime = document.getElementById('qmEnd').value;
+      if (toMinutes(endTime) <= toMinutes(startTime)) {
+        alert('Giờ kết thúc phải lớn hơn giờ bắt đầu.');
+        return;
+      }
+      pushUndo();
+      ev.day = qmSelectedDay;
+      ev.startTime = startTime;
+      ev.endTime = endTime;
+      if (isMobileViewport() && state.mobileLayoutMode !== 'week') {
+        state.selectedDay = qmSelectedDay;
+      }
+      saveState();
+      closeQuickMoveModal();
+      renderAll();
+      showToast(`Đã chuyển "${ev.title}" sang ${getDayObj(qmSelectedDay).short} (${startTime}–${endTime})`, true);
     });
   }
 
@@ -1534,6 +1843,7 @@
   initModalOptions();
   renderCalendarSkeleton();
   bindUIEvents();
+  bindQuickMoveEvents();
   setupPointerInteractions();
   renderAll();
 })();

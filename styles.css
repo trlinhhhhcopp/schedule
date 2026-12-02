@@ -957,8 +957,27 @@ button, input, select, textarea {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 7px;
+  height: 10px;
   cursor: ns-resize;
+  touch-action: none;
+}
+
+.event-drag-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 3px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  cursor: grab;
+  touch-action: none;
+  font-size: 11px;
+  line-height: 1;
+}
+
+body.is-locked .event-drag-grip,
+.event-card.is-ev-locked .event-drag-grip {
+  display: none;
 }
 
 .event-resize-handle::after {
@@ -1288,11 +1307,68 @@ body.is-locked .template-chip {
   background: rgba(255, 255, 255, 0.25);
 }
 
+/* Quick Move Modal */
+.quick-move-sub {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.qm-day-pills {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+
+.qm-day-pill {
+  height: 40px;
+  border-radius: 9px;
+  border: 1.5px solid var(--border);
+  background: var(--bg-subtle);
+  font-weight: 700;
+  font-size: 12.5px;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.qm-day-pill.selected {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.qm-nudge-row,
+.qm-preset-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+
+.qm-chip {
+  min-height: 38px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.qm-chip:hover,
+.qm-chip:active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 /* Mobile-only elements (hidden on desktop) */
 .mobile-only,
 .sidebar-backdrop,
 .sidebar-mobile-header,
 .mobile-day-bar,
+.mobile-day-view,
 .mobile-bottom-bar {
   display: none;
 }
@@ -1486,6 +1562,174 @@ body.is-locked .template-chip {
     padding: 12px;
     grid-template-columns: 1fr;
     gap: 12px;
+  }
+
+  /* Mobile Readable Day Cards View */
+  .mobile-day-view {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px 12px 22px;
+    gap: 14px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .mday-summary-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-sm);
+  }
+  .mday-summary-title {
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .mday-summary-sub {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+  .mday-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .mday-section-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    padding: 0 4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .mday-card {
+    border-radius: 12px;
+    padding: 12px 13px;
+    border-left: 5px solid var(--ev-border, var(--accent));
+    background: var(--ev-bg, var(--bg-surface));
+    border-top: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    box-shadow: var(--shadow-sm);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  [data-theme="dark"] .mday-card {
+    background: var(--ev-dark-bg);
+  }
+  .mday-card.has-conflict {
+    outline: 2px solid var(--danger);
+    outline-offset: -1px;
+  }
+  .mday-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .mday-time {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--ev-color, var(--accent));
+    font-variant-numeric: tabular-nums;
+  }
+  .mday-dur {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+    margin-left: 5px;
+  }
+  .mday-badges {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .mday-cat-pill {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 99px;
+    background: var(--bg-surface);
+    color: var(--ev-color, var(--accent));
+    border: 1px solid var(--border);
+  }
+  .mday-title {
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.35;
+    color: var(--text-primary);
+  }
+  .mday-meta {
+    font-size: 12.5px;
+    line-height: 1.4;
+    color: var(--text-secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .mday-conflict-box {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--danger);
+    background: var(--danger-soft);
+    padding: 5px 8px;
+    border-radius: 7px;
+  }
+  .mday-actions {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 4px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(15, 23, 42, 0.08);
+  }
+  [data-theme="dark"] .mday-actions {
+    border-top-color: rgba(255, 255, 255, 0.08);
+  }
+  .mday-btn {
+    flex: 1;
+    height: 36px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-surface);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+  }
+  .mday-btn-move {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  }
+  .mday-btn-del {
+    flex: 0 0 auto;
+    padding: 0 12px;
+    color: var(--danger);
+  }
+  .mday-empty {
+    text-align: center;
+    padding: 40px 16px;
+    background: var(--bg-surface);
+    border: 1px dashed var(--border-strong);
+    border-radius: 14px;
+    color: var(--text-muted);
+  }
+  body.is-locked .mday-actions-unlocked-only {
+    display: none;
   }
 
   /* Bottom Navigation Bar */
