@@ -75,13 +75,14 @@
               <span id="lockStudyLabel">Khóa cố định toàn bộ Lịch học</span>
             </button>
             <div class="dropdown-divider"></div>
+            <button id="exportExcelBtn" class="dropdown-item">Xuất file Excel (.xlsx)</button>
             <button id="exportJsonBtn" class="dropdown-item">Xuất sao lưu (.json)</button>
-            <button id="importJsonBtn" class="dropdown-item">Nhập sao lưu (.json)</button>
+            <button id="openImportModalBtn" class="dropdown-item">Nhập Excel / Dán bảng / JSON</button>
             <button id="printBtn" class="dropdown-item">In thời khóa biểu</button>
             <div class="dropdown-divider"></div>
             <button id="resetDataBtn" class="dropdown-item danger">Khôi phục lịch gốc</button>
           </div>
-          <input id="importFileInput" type="file" accept=".json,application/json" hidden />
+          <input id="importFileInput" type="file" accept=".xlsx,.xls,.csv,.json,application/json,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden />
         </div>
       </div>
     </header>
@@ -350,6 +351,69 @@
         <div class="modal-footer">
           <button id="qmCancelBtn" type="button" class="btn btn-ghost">Hủy</button>
           <button id="qmSaveBtn" type="button" class="btn btn-primary">Lưu vị trí mới</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Import Excel / Paste Table / JSON Modal -->
+  <div id="importModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+    <div class="modal-card import-modal-card">
+      <div class="modal-header">
+        <div>
+          <h3 id="importModalTitle">Nhập lịch từ Excel / Bảng / JSON</h3>
+          <p class="quick-move-sub">Hỗ trợ file .xlsx, .xls, .csv, .json hoặc dán trực tiếp từ Excel / cổng tín chỉ</p>
+        </div>
+        <button id="closeImportModalBtn" class="icon-btn" type="button" aria-label="Đóng">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="import-source-row">
+          <button id="importPickFileBtn" type="button" class="btn btn-primary">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>Chọn file (.xlsx, .csv, .json)</span>
+          </button>
+          <span id="importFileName" class="import-file-name">Chưa chọn file</span>
+        </div>
+
+        <div class="form-group">
+          <label for="importPasteInput">Hoặc dán bảng thời khóa biểu trực tiếp vào đây</label>
+          <textarea id="importPasteInput" rows="4" placeholder="Copy các ô từ Excel, Google Sheets hoặc bảng TKB trường rồi dán (Ctrl+V) vào đây..."></textarea>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="importDefaultCat">Xếp môn học vào nguồn</label>
+            <select id="importDefaultCat">
+              <option value="study-img">TKB kì 2</option>
+              <option value="study-table">TKB kì 1</option>
+              <option value="work">Đi làm (Gia sư)</option>
+              <option value="personal">Cá nhân / Ghi chú</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="importModeSelect">Cách nhập</label>
+            <select id="importModeSelect">
+              <option value="merge">Gộp thêm (giữ lịch cũ)</option>
+              <option value="replace-cat">Thay thế riêng nguồn đã chọn</option>
+              <option value="replace-all">Thay thế toàn bộ lịch</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="importPreviewBox" class="import-preview-box hidden">
+          <div class="import-preview-head">
+            <span id="importPreviewCount">Tìm thấy 0 lịch</span>
+            <button id="importToggleAllBtn" type="button" class="link-btn">Bỏ chọn / Chọn hết</button>
+          </div>
+          <div id="importPreviewList" class="import-preview-list"></div>
+        </div>
+
+        <div class="modal-footer">
+          <button id="cancelImportBtn" type="button" class="btn btn-ghost">Hủy</button>
+          <button id="confirmImportBtn" type="button" class="btn btn-primary" disabled>Nhập lịch đã chọn</button>
         </div>
       </div>
     </div>

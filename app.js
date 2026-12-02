@@ -1589,6 +1589,8 @@
       );
     });
 
+    document.getElementById('exportExcelBtn').addEventListener('click', exportToExcel);
+
     document.getElementById('exportJsonBtn').addEventListener('click', () => {
       const payload = JSON.stringify({ events: state.events, notes: state.notes }, null, 2);
       const blob = new Blob([payload], { type: 'application/json' });
@@ -1601,29 +1603,7 @@
       showToast('Đã tải xuống file sao lưu .json');
     });
 
-    const importInput = document.getElementById('importFileInput');
-    document.getElementById('importJsonBtn').addEventListener('click', () => importInput.click());
-    importInput.addEventListener('change', (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          const parsed = JSON.parse(reader.result);
-          if (!Array.isArray(parsed.events)) throw new Error('File không hợp lệ');
-          pushUndo();
-          state.events = parsed.events;
-          if (Array.isArray(parsed.notes)) state.notes = parsed.notes;
-          saveState();
-          renderAll();
-          showToast('Đã nhập lịch từ file sao lưu!', true);
-        } catch (err) {
-          alert('Không đọc được file JSON: ' + err.message);
-        }
-      };
-      reader.readAsText(file);
-      importInput.value = '';
-    });
+    document.getElementById('openImportModalBtn').addEventListener('click', openImportModal);
 
     document.getElementById('printBtn').addEventListener('click', () => window.print());
 
@@ -1744,7 +1724,598 @@
       } else if (e.key === 'Escape') {
         if (!modalBackdrop.classList.contains('hidden')) closeModal();
         if (!document.getElementById('quickMoveModal').classList.contains('hidden')) closeQuickMoveModal();
+        if (!document.getElementById('importModal').classList.contains('hidden')) closeImportModal();
       }
+    });
+  }
+
+  // -----------------------------
+  // Excel / CSV / Paste / JSON Import & Export
+  // -----------------------------
+  let xlsxLoadPromise = null;
+  function ensureXLSX() {
+    if (window.XLSX) return Promise.resolve(window.XLSX);
+    if (xlsxLoadPromise) return xlsxLoadPromise;
+    xlsxLoadPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+      script.onload = () => {
+        if (window.XLSX) resolve(window.XLSX);
+        else reject(new Error('Không khởi tạo được thư viện đọc Excel.'));
+      };
+      script.onerror = () => {
+        xlsxLoadPromise = null;
+        reject(new Error('Cần kết nối mạng để đọc/xuất file .xlsx (bạn vẫn có thể dùng .csv, .json hoặc Dán bảng trực tiếp).'));
+      };
+      document.head.appendChild(script);
+    });
+    return xlsxLoadPromise;
+  }
+
+  async function exportToExcel() {
+    try {
+      const XLSX = await ensureXLSX();
+      const sorted = [...state.events].sort(
+        (a, b) => Number(a.day) - Number(b.day) || toMinutes(a.startTime) - toMinutes(b.startTime)
+      );
+
+      const listRows = [
+        ['Thứ', 'Bắt đầu', 'Kết thúc', 'Tên lịch', 'Phân loại', 'Giảng viên / Học sinh', 'Phòng / Địa điểm', 'Ghi chú', 'Khóa'],
+      ];
+      for (const ev of sorted) {
+        const cat = CONFIG.CATEGORIES[ev.category] || CONFIG.CATEGORIES['personal'];
+        listRows.push([
+          getDayObj(ev.day).short,
+          ev.startTime,
+          ev.endTime,
+          ev.title,
+          cat.label,
+          ev.person || '',
+          ev.location || '',
+          ev.notes || '',
+          ev.locked ? 'Có' : '',
+        ]);
+      }
+
+      const matrixRows = [['Tiết', 'THỜI GIAN', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'CN']];
+      for (const slot of CONFIG.TIET_SLOTS) {
+        const sMin = toMinutes(slot.start);
+        const eMin = toMinutes(slot.end);
+        const row = [slot.tiet, `${slot.start}-${slot.end}`];
+        for (const day of CONFIG.DAYS) {
+          const hits = sorted.filter(
+            (ev) => Number(ev.day) === day.id && toMinutes(ev.startTime) >= sMin && toMinutes(ev.startTime) < eMin + 10
+          );
+          const cellText = hits
+            .map((ev) => {
+              const extras = [ev.person, ev.location].filter(Boolean).join(' • ');
+              return `${ev.title} (${ev.startTime}-${ev.endTime})${extras ? '\n' + extras : ''}`;
+            })
+            .join('\n---\n');
+          row.push(cellText);
+        }
+        matrixRows.push(row);
+      }
+
+      const wb = XLSX.utils.book_new();
+      const ws1 = XLSX.utils.aoa_to_sheet(listRows);
+      ws1['!cols'] = [{ wch: 10 }, { wch: 9 }, { wch: 9 }, { wch: 36 }, { wch: 18 }, { wch: 28 }, { wch: 24 }, { wch: 30 }, { wch: 8 }];
+      const ws2 = XLSX.utils.aoa_to_sheet(matrixRows);
+      ws2['!cols'] = [{ wch: 6 }, { wch: 13 }, { wch: 28 }, { wch: 28 }, { wch: 28 }, { wch: 28 }, { wch: 28 }, { wch: 28 }, { wch: 28 }];
+
+      XLSX.utils.book_append_sheet(wb, ws1, 'Lich chi tiet');
+      XLSX.utils.book_append_sheet(wb, ws2, 'Thoi khoa bieu');
+      XLSX.writeFile(wb, `lich-tud-d2024-${new Date().toISOString().slice(0, 10)}.xlsx`);
+      showToast('Đã xuất file Excel (.xlsx) thành công');
+    } catch (err) {
+      alert(err.message);
+    }
+  }
+
+  function stripDiacritics(str) {
+    return String(str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .toLowerCase()
+      .trim();
+  }
+
+  function parseDayNumber(val) {
+    const s = stripDiacritics(val);
+    if (!s) return null;
+    if (s === 'cn' || s.includes('chu nhat') || s === '8') return 8;
+    const m = s.match(/(?:thu\s*|t\s*)?([2-7])$/);
+    if (m) return Number(m[1]);
+    if (s.includes('hai')) return 2;
+    if (s.includes('ba')) return 3;
+    if (s.includes('tu')) return 4;
+    if (s.includes('nam')) return 5;
+    if (s.includes('sau')) return 6;
+    if (s.includes('bay')) return 7;
+    return null;
+  }
+
+  function parseCategoryKey(val, fallback) {
+    const s = stripDiacritics(val);
+    if (!s) return fallback;
+    if (s.includes('gia su') || s.includes('di lam') || s === 'work') return 'work';
+    if (s.includes('ki 1') || s.includes('ky 1') || s === 'study-table' || s.includes('2026_1')) return 'study-table';
+    if (s.includes('ki 2') || s.includes('ky 2') || s === 'study-img') return 'study-img';
+    if (s.includes('ca nhan') || s.includes('ghi chu') || s === 'personal') return 'personal';
+    return fallback;
+  }
+
+  function parseTimeToken(tok) {
+    if (!tok) return null;
+    const cleaned = String(tok).trim().toLowerCase().replace(/h$/i, '').replace('h', ':');
+    const m = cleaned.match(/^(\d{1,2})(?::(\d{1,2}))?$/);
+    if (!m) return null;
+    const h = Number(m[1]);
+    const min = m[2] ? Number(m[2]) : 0;
+    if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+    return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+  }
+
+  function parseTimeRangeFromText(text) {
+    if (!text) return null;
+    // 1. Giờ cụ thể: 7h30-9h, 13h30-16h30h, 08:00 - 11:00
+    const clockRe = /(\d{1,2}\s*[h:]\s*\d{0,2}\s*h?)\s*[-–~]\s*(\d{1,2}\s*[h:]\s*\d{0,2}\s*h?)/i;
+    const cm = text.match(clockRe);
+    if (cm) {
+      const s = parseTimeToken(cm[1].replace(/\s+/g, ''));
+      const e = parseTimeToken(cm[2].replace(/\s+/g, ''));
+      if (s && e && toMinutes(e) > toMinutes(s)) {
+        return { start: s, end: e, matchedText: cm[0] };
+      }
+    }
+
+    // 2. Dãy tiết trong ngoặc: (4,5,6) hoặc (7,8,9,10,11)
+    const tietListM = text.match(/\(\s*(\d{1,2}(?:\s*,\s*\d{1,2})+)\s*\)/);
+    if (tietListM) {
+      const nums = tietListM[1].split(',').map((n) => Number(n.trim())).filter((n) => n >= 1 && n <= 18);
+      if (nums.length > 0) {
+        const first = CONFIG.TIET_SLOTS.find((t) => t.tiet === nums[0]);
+        const last = CONFIG.TIET_SLOTS.find((t) => t.tiet === nums[nums.length - 1]);
+        if (first && last) return { start: first.start, end: last.end, matchedText: tietListM[0] };
+      }
+    }
+
+    // 3. Tiết A-B hoặc Ca 1..5
+    const tietRangeM = text.match(/ti[eế]t\s*(\d{1,2})\s*[-–]\s*(\d{1,2})/i);
+    if (tietRangeM) {
+      const first = CONFIG.TIET_SLOTS.find((t) => t.tiet === Number(tietRangeM[1]));
+      const last = CONFIG.TIET_SLOTS.find((t) => t.tiet === Number(tietRangeM[2]));
+      if (first && last) return { start: first.start, end: last.end, matchedText: tietRangeM[0] };
+    }
+
+    const caM = text.match(/ca\s*([1-5])/i);
+    if (caM) {
+      const preset = CONFIG.CA_PRESETS.find((c) => c.id === `ca${caM[1]}`);
+      if (preset) return { start: preset.start, end: preset.end, matchedText: caM[0] };
+    }
+
+    return null;
+  }
+
+  function parseCellToEvent(rawCell, dayId, rowTimeRange, defaultStudyCat) {
+    const text = String(rawCell || '').replace(/\r/g, '').trim();
+    if (!text) return null;
+
+    const explicitRange = parseTimeRangeFromText(text);
+    const range = explicitRange || rowTimeRange;
+    if (!range) return null;
+
+    const isTutoring = stripDiacritics(text).includes('gia su');
+    const category = isTutoring ? 'work' : defaultStudyCat;
+
+    let title = text;
+    let person = '';
+    let location = '';
+    const noteParts = [];
+
+    const schoolM = text.match(/^\d+\.\s*\([^)]+\)\s*-\s*([^\n]+)$/m);
+    if (schoolM) {
+      const body = schoolM[1];
+      const lopSplit = body.split(/\(Lớp:/i);
+      title = lopSplit[0].trim();
+      const gvM = text.match(/GV:\s*([^(\n]+(?:\([^)]*\))?)/i);
+      if (gvM) person = `GV: ${gvM[1].trim()}`;
+      const roomM = text.match(/\((CS\d[^)]+)\)/i);
+      if (roomM) location = roomM[1].trim();
+      const lopM = text.match(/\(Lớp:\s*([^)]+)\)/i);
+      if (lopM) noteParts.push(`Lớp: ${lopM[1].trim()}`);
+    } else if (isTutoring) {
+      let cleanTitle = text;
+      if (explicitRange) {
+        cleanTitle = cleanTitle.replace(explicitRange.matchedText, '').replace(/\(\s*\)/g, '').trim();
+      }
+      const durM = cleanTitle.match(/(\d+(?:[.,]\d+)?\s*(?:tiếng|giờ|h|p))/i);
+      if (durM) {
+        noteParts.push(durM[1].trim());
+        cleanTitle = cleanTitle.replace(durM[0], '').trim();
+      }
+      title = cleanTitle.replace(/\s+/g, ' ').trim();
+      const hsName = title.replace(/^gia\s*sư\s*/i, '').trim();
+      if (hsName) person = `Học sinh: ${hsName}`;
+    } else {
+      const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+      const titleLines = [];
+      for (const line of lines) {
+        if (/^gv\s*:/i.test(line)) {
+          person = line;
+        } else if (/^ph[oò]ng\s*:/i.test(line)) {
+          location = line.replace(/^ph[oò]ng\s*:\s*/i, '').trim();
+        } else {
+          titleLines.push(line);
+        }
+      }
+      title = titleLines.join(' ').trim() || lines[0];
+    }
+
+    return {
+      id: generateId('imp'),
+      title: title || 'Lịch mới',
+      category,
+      day: dayId,
+      startTime: range.start,
+      endTime: range.end,
+      person,
+      location,
+      notes: noteParts.join(' • '),
+      locked: false,
+      _selected: true,
+    };
+  }
+
+  function parseTableRows(rows, defaultStudyCat) {
+    if (!Array.isArray(rows) || rows.length === 0) return [];
+    const results = [];
+
+    // 1. Format A: Bảng danh sách chuẩn (1 dòng = 1 lịch)
+    for (let r = 0; r < Math.min(rows.length, 5); r++) {
+      const row = rows[r].map((c) => stripDiacritics(c));
+      const idxTitle = row.findIndex((c) => c === 'ten' || c.includes('ten lich') || c.includes('mon hoc') || c === 'title');
+      const idxDay = row.findIndex((c) => c === 'thu' || c === 'day');
+      const idxStart = row.findIndex((c) => c === 'bat dau' || c === 'start' || c === 'starttime');
+      const idxEnd = row.findIndex((c) => c === 'ket thuc' || c === 'end' || c === 'endtime');
+      if (idxTitle !== -1 && idxDay !== -1 && idxStart !== -1 && idxEnd !== -1) {
+        const idxCat = row.findIndex((c) => c.includes('phan loai') || c.includes('loai') || c === 'category');
+        const idxPerson = row.findIndex((c) => c.includes('giang vien') || c.includes('hoc sinh') || c === 'gv' || c === 'person');
+        const idxLoc = row.findIndex((c) => c.includes('phong') || c.includes('dia diem') || c === 'location');
+        const idxNotes = row.findIndex((c) => c.includes('ghi chu') || c === 'notes');
+        const idxLock = row.findIndex((c) => c.includes('khoa') || c === 'locked');
+
+        for (let i = r + 1; i < rows.length; i++) {
+          const cur = rows[i];
+          const title = String(cur[idxTitle] || '').trim();
+          const day = parseDayNumber(cur[idxDay]);
+          const startTime = parseTimeToken(cur[idxStart]);
+          const endTime = parseTimeToken(cur[idxEnd]);
+          if (!title || !day || !startTime || !endTime || toMinutes(endTime) <= toMinutes(startTime)) continue;
+          const catFallback = stripDiacritics(title).includes('gia su') ? 'work' : defaultStudyCat;
+          results.push({
+            id: generateId('imp'),
+            title,
+            category: idxCat !== -1 ? parseCategoryKey(cur[idxCat], catFallback) : catFallback,
+            day,
+            startTime,
+            endTime,
+            person: idxPerson !== -1 ? String(cur[idxPerson] || '').trim() : '',
+            location: idxLoc !== -1 ? String(cur[idxLoc] || '').trim() : '',
+            notes: idxNotes !== -1 ? String(cur[idxNotes] || '').trim() : '',
+            locked: idxLock !== -1 ? ['co', 'yes', 'true', '1'].includes(stripDiacritics(cur[idxLock])) : false,
+            _selected: true,
+          });
+        }
+        return results;
+      }
+    }
+
+    // 2. Format B & C: Bảng ma trận (Cột Thứ 2..CN x Hàng Tiết/Ca)
+    let headerIdx = -1;
+    let dayColMap = {};
+    for (let r = 0; r < Math.min(rows.length, 10); r++) {
+      const map = {};
+      let hits = 0;
+      rows[r].forEach((cell, cIdx) => {
+        const d = parseDayNumber(cell);
+        if (d && !Object.values(map).includes(d)) {
+          map[cIdx] = d;
+          hits++;
+        }
+      });
+      if (hits >= 3) {
+        headerIdx = r;
+        dayColMap = map;
+        break;
+      }
+    }
+
+    if (headerIdx === -1) return [];
+
+    const firstDayCol = Math.min(...Object.keys(dayColMap).map(Number));
+
+    for (let r = headerIdx + 1; r < rows.length; r++) {
+      const row = rows[r];
+      if (!row || row.every((c) => !String(c || '').trim())) continue;
+
+      const leftText = row.slice(0, Math.max(1, firstDayCol)).map((c) => String(c || '').trim()).join(' ');
+      let rowRange = parseTimeRangeFromText(leftText);
+      if (!rowRange) {
+        const tietNum = Number(String(row[0] || '').trim());
+        const slot = CONFIG.TIET_SLOTS.find((t) => t.tiet === tietNum);
+        if (slot) rowRange = { start: slot.start, end: slot.end };
+      }
+
+      for (const [cIdxStr, dayId] of Object.entries(dayColMap)) {
+        const cellVal = row[Number(cIdxStr)];
+        if (!String(cellVal || '').trim()) continue;
+        const parsedEv = parseCellToEvent(cellVal, dayId, rowRange, defaultStudyCat);
+        if (parsedEv) results.push(parsedEv);
+      }
+    }
+
+    return results;
+  }
+
+  function parseDelimitedText(text, delim) {
+    const rows = [];
+    let row = [];
+    let cell = '';
+    let inQuotes = false;
+    const s = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (inQuotes) {
+        if (ch === '"' && s[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else if (ch === '"') {
+          inQuotes = false;
+        } else {
+          cell += ch;
+        }
+      } else if (ch === '"' && cell.length === 0) {
+        inQuotes = true;
+      } else if (ch === delim) {
+        row.push(cell.trim());
+        cell = '';
+      } else if (ch === '\n') {
+        row.push(cell.trim());
+        if (row.some((c) => c !== '')) rows.push(row);
+        row = [];
+        cell = '';
+      } else {
+        cell += ch;
+      }
+    }
+    row.push(cell.trim());
+    if (row.some((c) => c !== '')) rows.push(row);
+    return rows;
+  }
+
+  function parsePastedText(text) {
+    const rawLines = String(text || '').replace(/\r/g, '').split('\n').filter((l) => l.trim());
+    if (rawLines.length === 0) return [];
+
+    if (rawLines.some((l) => l.trim().startsWith('|'))) {
+      const rows = [];
+      for (const line of rawLines) {
+        const t = line.trim();
+        if (!t.startsWith('|')) continue;
+        const cells = t.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+        if (cells.every((c) => /^[-:]+$/.test(c))) continue;
+        rows.push(cells);
+      }
+      return rows;
+    }
+
+    if (rawLines.some((l) => l.includes('\t'))) {
+      return parseDelimitedText(text, '\t');
+    }
+
+    const delim = rawLines[0].includes(';') && !rawLines[0].includes(',') ? ';' : ',';
+    return parseDelimitedText(text, delim);
+  }
+
+  // -----------------------------
+  // Import Modal Controller
+  // -----------------------------
+  const importModalEl = document.getElementById('importModal');
+  let pendingImportEvents = [];
+  let pendingImportNotes = null;
+  let lastImportRows = null;
+
+  function renderImportPreview() {
+    const box = document.getElementById('importPreviewBox');
+    const list = document.getElementById('importPreviewList');
+    const countEl = document.getElementById('importPreviewCount');
+    const confirmBtn = document.getElementById('confirmImportBtn');
+
+    if (pendingImportEvents.length === 0) {
+      box.classList.add('hidden');
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = 'Nhập lịch đã chọn';
+      return;
+    }
+
+    box.classList.remove('hidden');
+    const selectedCount = pendingImportEvents.filter((e) => e._selected).length;
+    countEl.textContent = `Tìm thấy ${pendingImportEvents.length} lịch (đang chọn ${selectedCount})`;
+    confirmBtn.disabled = selectedCount === 0;
+    confirmBtn.textContent = `Nhập ${selectedCount} lịch`;
+
+    list.innerHTML = '';
+    for (const ev of pendingImportEvents) {
+      const cat = CONFIG.CATEGORIES[ev.category] || CONFIG.CATEGORIES['personal'];
+      const row = document.createElement('label');
+      row.className = 'import-preview-item';
+      row.style.setProperty('--ev-border', cat.border);
+      row.innerHTML = `
+        <input type="checkbox" ${ev._selected ? 'checked' : ''} />
+        <div style="min-width:0;flex:1">
+          <div class="import-preview-item-title"></div>
+          <div class="import-preview-item-sub"></div>
+        </div>
+      `;
+      row.querySelector('.import-preview-item-title').textContent = ev.title;
+      const meta = [
+        `${getDayObj(ev.day).short} (${ev.startTime}–${ev.endTime})`,
+        cat.shortLabel,
+        ev.location,
+        ev.person,
+      ]
+        .filter(Boolean)
+        .join(' • ');
+      row.querySelector('.import-preview-item-sub').textContent = meta;
+      row.querySelector('input').addEventListener('change', (e) => {
+        ev._selected = e.target.checked;
+        renderImportPreview();
+      });
+      list.appendChild(row);
+    }
+  }
+
+  function refreshImportFromRows(rows) {
+    lastImportRows = rows;
+    pendingImportNotes = null;
+    const defaultCat = document.getElementById('importDefaultCat').value;
+    pendingImportEvents = parseTableRows(rows, defaultCat);
+    renderImportPreview();
+  }
+
+  function openImportModal() {
+    pendingImportEvents = [];
+    pendingImportNotes = null;
+    lastImportRows = null;
+    document.getElementById('importFileName').textContent = 'Chưa chọn file';
+    document.getElementById('importPasteInput').value = '';
+    renderImportPreview();
+    importModalEl.classList.remove('hidden');
+  }
+
+  function closeImportModal() {
+    importModalEl.classList.add('hidden');
+  }
+
+  function bindImportModalEvents() {
+    const fileInput = document.getElementById('importFileInput');
+    document.getElementById('closeImportModalBtn').addEventListener('click', closeImportModal);
+    document.getElementById('cancelImportBtn').addEventListener('click', closeImportModal);
+    importModalEl.addEventListener('click', (e) => {
+      if (e.target === importModalEl) closeImportModal();
+    });
+
+    document.getElementById('importPickFileBtn').addEventListener('click', () => fileInput.click());
+
+    fileInput.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      document.getElementById('importFileName').textContent = file.name;
+      const ext = file.name.split('.').pop().toLowerCase();
+
+      try {
+        if (ext === 'json') {
+          const text = await file.text();
+          const parsed = JSON.parse(text);
+          if (!Array.isArray(parsed.events)) throw new Error('File JSON không đúng định dạng lịch.');
+          lastImportRows = null;
+          pendingImportNotes = Array.isArray(parsed.notes) ? parsed.notes : null;
+          pendingImportEvents = parsed.events.map((ev) => ({ ...ev, _selected: true }));
+          renderImportPreview();
+        } else if (ext === 'csv' || ext === 'txt') {
+          const text = await file.text();
+          document.getElementById('importPasteInput').value = text;
+          refreshImportFromRows(parsePastedText(text));
+        } else {
+          const XLSX = await ensureXLSX();
+          const buf = await file.arrayBuffer();
+          const wb = XLSX.read(buf, { type: 'array' });
+          let bestEvents = [];
+          let bestRows = [];
+          const defaultCat = document.getElementById('importDefaultCat').value;
+          for (const sheetName of wb.SheetNames) {
+            const ws = wb.Sheets[sheetName];
+            const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
+            const parsed = parseTableRows(rows, defaultCat);
+            if (parsed.length > bestEvents.length) {
+              bestEvents = parsed;
+              bestRows = rows;
+            }
+          }
+          lastImportRows = bestRows;
+          pendingImportNotes = null;
+          pendingImportEvents = bestEvents;
+          renderImportPreview();
+          if (bestEvents.length === 0) {
+            alert('Không tìm thấy lịch hợp lệ trong file Excel. Hãy kiểm tra lại cột Thứ / Thời gian.');
+          }
+        }
+      } catch (err) {
+        alert('Lỗi đọc file: ' + err.message);
+      }
+      fileInput.value = '';
+    });
+
+    document.getElementById('importPasteInput').addEventListener('input', (e) => {
+      const text = e.target.value.trim();
+      if (!text) {
+        pendingImportEvents = [];
+        lastImportRows = null;
+        renderImportPreview();
+        return;
+      }
+      if (text.startsWith('{') || text.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(text);
+          const list = Array.isArray(parsed) ? parsed : parsed.events;
+          if (Array.isArray(list)) {
+            lastImportRows = null;
+            pendingImportEvents = list.map((ev) => ({ ...ev, _selected: true }));
+            renderImportPreview();
+            return;
+          }
+        } catch (_) {}
+      }
+      refreshImportFromRows(parsePastedText(text));
+    });
+
+    document.getElementById('importDefaultCat').addEventListener('change', () => {
+      if (lastImportRows) refreshImportFromRows(lastImportRows);
+    });
+
+    document.getElementById('importToggleAllBtn').addEventListener('click', () => {
+      const allOn = pendingImportEvents.every((e) => e._selected);
+      pendingImportEvents.forEach((e) => (e._selected = !allOn));
+      renderImportPreview();
+    });
+
+    document.getElementById('confirmImportBtn').addEventListener('click', () => {
+      const chosen = pendingImportEvents
+        .filter((e) => e._selected)
+        .map(({ _selected, ...rest }) => ({ ...rest, id: rest.id || generateId('imp') }));
+      if (chosen.length === 0) return;
+
+      const mode = document.getElementById('importModeSelect').value;
+      const defaultCat = document.getElementById('importDefaultCat').value;
+
+      pushUndo();
+      if (mode === 'replace-all') {
+        state.events = chosen;
+        if (pendingImportNotes) state.notes = pendingImportNotes;
+      } else if (mode === 'replace-cat') {
+        state.events = state.events.filter((e) => e.category !== defaultCat).concat(chosen);
+      } else {
+        state.events = state.events.concat(chosen);
+      }
+
+      saveState();
+      closeImportModal();
+      renderAll();
+      showToast(`Đã nhập ${chosen.length} lịch thành công!`, true);
     });
   }
 
@@ -1887,6 +2458,7 @@
   renderCalendarSkeleton();
   bindUIEvents();
   bindQuickMoveEvents();
+  bindImportModalEvents();
   setupPointerInteractions();
   renderAll();
 })();
