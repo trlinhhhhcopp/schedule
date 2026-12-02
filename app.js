@@ -23,6 +23,7 @@
     view: 'grid',
     theme: 'light',
     snapMinutes: 15,
+    locked: false,
     undoStack: [],
     conflictCursor: 0,
   };
@@ -93,6 +94,7 @@
         if (parsed.filters) state.filters = { ...state.filters, ...parsed.filters };
         if (parsed.theme === 'dark' || parsed.theme === 'light') state.theme = parsed.theme;
         if (parsed.snapMinutes === 5 || parsed.snapMinutes === 15) state.snapMinutes = parsed.snapMinutes;
+        if (typeof parsed.locked === 'boolean') state.locked = parsed.locked;
         if (parsed.view === 'grid' || parsed.view === 'list') state.view = parsed.view;
         return;
       }
@@ -113,6 +115,7 @@
           filters: state.filters,
           theme: state.theme,
           snapMinutes: state.snapMinutes,
+          locked: state.locked,
           view: state.view,
         })
       );
@@ -340,7 +343,10 @@
         const leftPct = colIdx * widthPct;
 
         const card = document.createElement('div');
-        card.className = 'event-card' + (hasConflict ? ' has-conflict' : '');
+        card.className =
+          'event-card' +
+          (hasConflict ? ' has-conflict' : '') +
+          (ev.locked ? ' is-ev-locked' : '');
         card.dataset.id = ev.id;
         card.style.top = `${top}px`;
         card.style.height = `${height}px`;
@@ -352,11 +358,15 @@
         card.style.setProperty('--ev-color', cat.color);
 
         const subText = [ev.location, ev.person].filter(Boolean).join(' • ');
+        const lockIconHtml = ev.locked
+          ? '<span class="lock-badge" title="Lịch đã khóa cố định"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>'
+          : '';
 
         card.innerHTML = `
           <div class="event-top-row">
             <span class="event-time">${ev.startTime}–${ev.endTime}</span>
             <div class="event-badges">
+              ${lockIconHtml}
               ${hasConflict ? '<span class="conflict-pill" title="Trùng giờ với lịch khác">Trùng</span>' : ''}
               <button class="event-quick-del" type="button" title="Xóa lịch" aria-label="Xóa">×</button>
             </div>
@@ -545,6 +555,7 @@
   }
 
   function renderAll() {
+    applyLockState();
     renderSidebar();
     renderViewMode();
     updateUndoBtn();
@@ -650,6 +661,7 @@
     document.getElementById('eventPerson').value = defaults.person || '';
     document.getElementById('eventLocation').value = defaults.location || '';
     document.getElementById('eventNotes').value = defaults.notes || '';
+    document.getElementById('eventLocked').checked = Boolean(defaults.locked);
     document.getElementById('caPresetSelect').value = '';
     setModalCategory(defaults.category || 'work');
 
@@ -674,6 +686,7 @@
     document.getElementById('eventPerson').value = ev.person || '';
     document.getElementById('eventLocation').value = ev.location || '';
     document.getElementById('eventNotes').value = ev.notes || '';
+    document.getElementById('eventLocked').checked = Boolean(ev.locked);
     document.getElementById('caPresetSelect').value = '';
     setModalCategory(ev.category);
 
@@ -691,6 +704,9 @@
   function deleteEventById(id) {
     const ev = state.events.find((x) => x.id === id);
     if (!ev) return;
+    if (ev.locked && !confirm(`"${ev.title}" đang được khóa cố định. Bạn chắc chắn muốn xóa?`)) {
+      return;
+    }
     pushUndo();
     state.events = state.events.filter((x) => x.id !== id);
     saveState();
@@ -763,6 +779,7 @@
       const delBtn = e.target.closest('.event-quick-del');
       if (delBtn) {
         e.stopPropagation();
+        if (state.locked) return;
         const card = delBtn.closest('.event-card');
         if (card) deleteEventById(card.dataset.id);
         return;
@@ -774,7 +791,7 @@
         e.stopPropagation();
         const card = resizeHandle.closest('.event-card');
         const ev = state.events.find((x) => x.id === card.dataset.id);
-        if (!ev) return;
+        if (!ev || state.locked || ev.locked) return;
 
         activeDrag = {
           mode: 'resize',
@@ -790,11 +807,21 @@
         return;
       }
 
-      // Move event card
+      // Move event card (hoặc chạm để mở xem/sửa khi đang khóa)
       const card = e.target.closest('.event-card');
       if (card) {
         const ev = state.events.find((x) => x.id === card.dataset.id);
         if (!ev) return;
+        if (state.locked || ev.locked) {
+          activeDrag = {
+            mode: 'tap',
+            ev,
+            startX: e.clientX,
+            startY: e.clientY,
+            moved: false,
+          };
+          return;
+        }
         const rect = card.getBoundingClientRect();
 
         activeDrag = {
@@ -812,9 +839,10 @@
         return;
       }
 
-      // Empty grid slot -> drag to create or click to create
+      // Empty grid slot -> drag to create or click to create (tắt khi đang khóa để lướt điện thoại mượt)
       const dayCol = e.target.closest('.day-col');
       if (dayCol) {
+        if (state.locked) return;
         const rect = dayCol.getBoundingClientRect();
         const step = e.shiftKey ? 5 : state.snapMinutes;
         const rawStart = yToMin(e.clientY - rect.top);
@@ -841,6 +869,17 @@
       const tpl = CONFIG.QUICK_TEMPLATES[Number(chip.dataset.templateIndex)];
       if (!tpl) return;
 
+      if (state.locked) {
+        openModalForCreate({
+          title: tpl.title,
+          category: tpl.category,
+          location: tpl.location,
+          startTime: '19:00',
+          endTime: toHHMM(19 * 60 + tpl.duration),
+        });
+        return;
+      }
+
       activeDrag = {
         mode: 'template',
         tpl,
@@ -856,6 +895,13 @@
     window.addEventListener('pointermove', (e) => {
       if (!activeDrag) return;
       const step = e.shiftKey ? 5 : state.snapMinutes;
+
+      if (activeDrag.mode === 'tap') {
+        if (Math.hypot(e.clientX - activeDrag.startX, e.clientY - activeDrag.startY) > 6) {
+          activeDrag.moved = true;
+        }
+        return;
+      }
 
       if (activeDrag.mode === 'move') {
         if (!activeDrag.moved && Math.hypot(e.clientX - activeDrag.startX, e.clientY - activeDrag.startY) > 4) {
@@ -931,6 +977,11 @@
       removePreview();
       hideTooltip();
 
+      if (drag.mode === 'tap') {
+        if (!drag.moved) openModalForEdit(drag.ev.id);
+        return;
+      }
+
       if (drag.mode === 'move') {
         drag.card.classList.remove('dragging');
         if (!drag.moved) {
@@ -997,6 +1048,15 @@
         }
       }
     });
+
+    // 5. Global Pointercancel (tránh kẹt khi vuốt cuộn trang trên điện thoại)
+    window.addEventListener('pointercancel', () => {
+      if (!activeDrag) return;
+      if (activeDrag.card) activeDrag.card.classList.remove('dragging');
+      activeDrag = null;
+      removePreview();
+      hideTooltip();
+    });
   }
 
   // -----------------------------
@@ -1039,6 +1099,23 @@
     document.getElementById('snapLabel').textContent = `Kéo thả: Bước ${state.snapMinutes} phút`;
   }
 
+  function areAllStudyLocked() {
+    const studyEvents = state.events.filter((ev) => CONFIG.CATEGORIES[ev.category]?.group === 'study');
+    return studyEvents.length > 0 && studyEvents.every((ev) => Boolean(ev.locked));
+  }
+
+  function applyLockState() {
+    document.body.classList.toggle('is-locked', state.locked);
+    const lockBtn = document.getElementById('lockToggleBtn');
+    lockBtn.classList.toggle('is-locked', state.locked);
+    document.getElementById('lockIconOpen').classList.toggle('hidden', state.locked);
+    document.getElementById('lockIconClosed').classList.toggle('hidden', !state.locked);
+    document.getElementById('lockBtnLabel').textContent = state.locked ? 'Đã khóa' : 'Mở khóa';
+    document.getElementById('lockStudyLabel').textContent = areAllStudyLocked()
+      ? 'Mở khóa toàn bộ Lịch học'
+      : 'Khóa cố định toàn bộ Lịch học';
+  }
+
   function bindUIEvents() {
     // Sidebar toggle
     document.getElementById('toggleSidebarBtn').addEventListener('click', () => {
@@ -1063,9 +1140,19 @@
       renderViewMode();
     });
 
-    // Add button & Undo
+    // Add button, Lock toggle & Undo
     document.getElementById('addEventBtn').addEventListener('click', () => openModalForCreate());
     document.getElementById('undoBtn').addEventListener('click', undo);
+    document.getElementById('lockToggleBtn').addEventListener('click', () => {
+      state.locked = !state.locked;
+      saveState();
+      applyLockState();
+      showToast(
+        state.locked
+          ? 'Đã khóa kéo thả — lướt xem thoải mái không sợ kéo nhầm'
+          : 'Đã mở khóa — có thể kéo thả sắp xếp lịch'
+      );
+    });
 
     // Quick filter presets
     document.querySelectorAll('.pill-btn[data-preset]').forEach((btn) => {
@@ -1143,6 +1230,24 @@
       applySnapLabel();
       saveState();
       showToast(`Bước kéo thả: ${state.snapMinutes} phút`);
+    });
+
+    document.getElementById('lockStudyBtn').addEventListener('click', () => {
+      const nextLock = !areAllStudyLocked();
+      pushUndo();
+      state.events.forEach((ev) => {
+        if (CONFIG.CATEGORIES[ev.category]?.group === 'study') {
+          ev.locked = nextLock;
+        }
+      });
+      saveState();
+      renderAll();
+      showToast(
+        nextLock
+          ? 'Đã khóa cố định toàn bộ Lịch học (chỉ kéo thả được lịch đi làm)'
+          : 'Đã mở khóa toàn bộ Lịch học',
+        true
+      );
     });
 
     document.getElementById('exportJsonBtn').addEventListener('click', () => {
@@ -1223,6 +1328,7 @@
       const person = document.getElementById('eventPerson').value.trim();
       const location = document.getElementById('eventLocation').value.trim();
       const notes = document.getElementById('eventNotes').value.trim();
+      const locked = document.getElementById('eventLocked').checked;
 
       if (!title) return;
       if (toMinutes(endTime) <= toMinutes(startTime)) {
@@ -1243,6 +1349,7 @@
             person,
             location,
             notes,
+            locked,
           });
         }
         showToast(`Đã cập nhật "${title}"`, true);
@@ -1257,6 +1364,7 @@
           person,
           location,
           notes,
+          locked,
         });
         showToast(`Đã thêm "${title}"`, true);
       }

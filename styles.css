@@ -1177,6 +1177,61 @@ button, input, select, textarea {
   gap: 8px;
 }
 
+/* Lock Mode & Per-Event Lock */
+.lock-btn.is-locked {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-color: rgba(217, 119, 6, 0.4);
+}
+
+.lock-badge {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  opacity: 0.85;
+}
+
+.event-card.is-ev-locked {
+  cursor: pointer;
+}
+
+.event-card.is-ev-locked .event-resize-handle,
+.event-card.is-ev-locked .event-quick-del {
+  display: none;
+}
+
+body.is-locked .day-col {
+  cursor: default;
+}
+
+body.is-locked .event-card {
+  cursor: pointer;
+}
+
+body.is-locked .event-resize-handle,
+body.is-locked .event-quick-del {
+  display: none;
+}
+
+body.is-locked .template-chip {
+  cursor: pointer;
+  opacity: 0.78;
+}
+
+.lock-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+}
+
 /* Drag Tooltip */
 .drag-tooltip {
   position: fixed;
