@@ -25,7 +25,7 @@
     snapMinutes: 15,
     locked: false,
     selectedDay: getTodayDayId(),
-    mobileLayoutMode: 'cards', // 'cards' | 'timeline' | 'week'
+    mobileLayoutMode: 'today', // 'today' (1 ngày chỉ xem) | 'week' (cả tuần kéo thả)
     undoStack: [],
     conflictCursor: 0,
   };
@@ -346,7 +346,11 @@
       const totalDayMins = dayEvents.reduce((acc, e) => acc + (toMinutes(e.endTime) - toMinutes(e.startTime)), 0);
       const sumEl = document.getElementById(`daySummary-${dayId}`);
       if (sumEl) {
-        sumEl.textContent = dayEvents.length ? `${dayEvents.length} buổi • ${formatHours(totalDayMins)}` : 'Trống';
+        if (isMobileViewport() && state.mobileLayoutMode === 'week') {
+          sumEl.textContent = dayEvents.length ? `${dayEvents.length}` : '-';
+        } else {
+          sumEl.textContent = dayEvents.length ? `${dayEvents.length} buổi • ${formatHours(totalDayMins)}` : 'Trống';
+        }
       }
 
       for (const item of laidOut) {
@@ -557,206 +561,57 @@
     });
   }
 
-  function renderMobileDayCards() {
-    const container = document.getElementById('mobileDayView');
-    if (!container) return;
+  function renderMobileModeUI() {
+    const modeBar = document.getElementById('mobileModeBar');
+    const dayBar = document.getElementById('mobileDayBar');
+    if (!modeBar || !dayBar) return;
 
-    const dayObj = getDayObj(state.selectedDay);
-    const visible = getVisibleEvents()
-      .filter((e) => Number(e.day) === state.selectedDay)
-      .sort((a, b) => toMinutes(a.startTime) - toMinutes(b.startTime));
+    const isMobGrid = isMobileViewport() && state.view === 'grid';
+    modeBar.classList.toggle('hidden', !isMobGrid);
 
-    const totalMins = visible.reduce((acc, e) => acc + (toMinutes(e.endTime) - toMinutes(e.startTime)), 0);
+    const isSingleDay = isMobGrid && state.mobileLayoutMode === 'today';
+    const isMobWeek = isMobGrid && state.mobileLayoutMode === 'week';
+    document.body.classList.toggle('mobile-single-day', isSingleDay);
 
-    // Tìm các lịch bị trùng với từng sự kiện trong ngày
-    const overlapMap = new Map();
-    for (let i = 0; i < visible.length; i++) {
-      for (let j = i + 1; j < visible.length; j++) {
-        if (toMinutes(visible[j].startTime) < toMinutes(visible[i].endTime)) {
-          if (!overlapMap.has(visible[i].id)) overlapMap.set(visible[i].id, []);
-          if (!overlapMap.has(visible[j].id)) overlapMap.set(visible[j].id, []);
-          overlapMap.get(visible[i].id).push(visible[j]);
-          overlapMap.get(visible[j].id).push(visible[i]);
-        }
-      }
-    }
+    document.getElementById('mobModeTodayBtn').classList.toggle('active', state.mobileLayoutMode === 'today');
+    document.getElementById('mobModeWeekBtn').classList.toggle('active', state.mobileLayoutMode === 'week');
 
-    container.innerHTML = '';
-
-    const summary = document.createElement('div');
-    summary.className = 'mday-summary-bar';
-    summary.innerHTML = `
-      <div>
-        <div class="mday-summary-title">${dayObj.full}${dayObj.id === getTodayDayId() ? ' (Hôm nay)' : ''}</div>
-        <div class="mday-summary-sub">${visible.length ? `${visible.length} lịch • Tổng ${formatHours(totalMins)}` : 'Hôm nay chưa có lịch'}</div>
-      </div>
-      <button type="button" class="btn btn-ghost" id="mdaySwitchTimelineBtn" style="height:34px;padding:0 10px;font-size:12px;">Xem khung giờ</button>
-    `;
-    summary.querySelector('#mdaySwitchTimelineBtn').addEventListener('click', () => {
-      state.mobileLayoutMode = 'timeline';
-      renderViewMode();
-    });
-    container.appendChild(summary);
-
-    if (visible.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'mday-empty';
-      empty.innerHTML = `
-        <div style="font-weight:700;margin-bottom:6px;">Không có lịch nào trong ${dayObj.full}</div>
-        <div style="font-size:12.5px;margin-bottom:12px;">Bấm nút Thêm bên dưới để tạo buổi học hoặc ca gia sư mới.</div>
-      `;
-      container.appendChild(empty);
-      return;
-    }
-
-    const sessions = [
-      { key: 'morning', label: 'Buổi sáng (trước 12:00)', items: visible.filter((e) => toMinutes(e.startTime) < 12 * 60) },
-      { key: 'afternoon', label: 'Buổi chiều (12:00 – 18:00)', items: visible.filter((e) => toMinutes(e.startTime) >= 12 * 60 && toMinutes(e.startTime) < 18 * 60) },
-      { key: 'evening', label: 'Buổi tối (từ 18:00)', items: visible.filter((e) => toMinutes(e.startTime) >= 18 * 60) },
-    ];
-
-    for (const sec of sessions) {
-      if (sec.items.length === 0) continue;
-      const sectionEl = document.createElement('section');
-      sectionEl.className = 'mday-section';
-      sectionEl.innerHTML = `<div class="mday-section-title"><span>${sec.label}</span><span>${sec.items.length} buổi</span></div>`;
-
-      for (const ev of sec.items) {
-        const cat = CONFIG.CATEGORIES[ev.category] || CONFIG.CATEGORIES['personal'];
-        const dur = toMinutes(ev.endTime) - toMinutes(ev.startTime);
-        const conflicts = overlapMap.get(ev.id) || [];
-
-        const card = document.createElement('div');
-        card.className = 'mday-card' + (conflicts.length ? ' has-conflict' : '');
-        card.dataset.id = ev.id;
-        card.style.setProperty('--ev-bg', cat.bg);
-        card.style.setProperty('--ev-dark-bg', cat.darkBg);
-        card.style.setProperty('--ev-border', cat.border);
-        card.style.setProperty('--ev-color', cat.color);
-
-        const lockHtml = ev.locked
-          ? '<span class="lock-badge" title="Đã khóa"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>'
-          : '';
-
-        card.innerHTML = `
-          <div class="mday-card-top">
-            <div>
-              <span class="mday-time">${ev.startTime} – ${ev.endTime}</span>
-              <span class="mday-dur">(${formatHours(dur)})</span>
-            </div>
-            <div class="mday-badges">
-              ${lockHtml}
-              <span class="mday-cat-pill">${cat.shortLabel}</span>
-            </div>
-          </div>
-          <div class="mday-title"></div>
-          <div class="mday-meta"></div>
-          ${conflicts.length ? `<div class="mday-conflict-box"></div>` : ''}
-          <div class="mday-actions ${ev.locked ? '' : 'mday-actions-unlocked-only'}">
-            ${
-              ev.locked
-                ? '<button type="button" class="mday-btn mday-btn-edit">Xem / Mở khóa</button>'
-                : `<span class="mday-drag-grip" title="Giữ kéo thả lên T2–CN để chuyển ngày">⋮⋮ Kéo</span>
-                   <button type="button" class="mday-btn mday-btn-move">Đổi giờ</button>
-                   <button type="button" class="mday-btn mday-btn-edit">Sửa</button>
-                   <button type="button" class="mday-btn mday-btn-del">Xóa</button>`
-            }
-          </div>
-        `;
-
-        card.querySelector('.mday-title').textContent = ev.title;
-
-        const metaEl = card.querySelector('.mday-meta');
-        const lines = [];
-        if (ev.location) lines.push(`Phòng / Nơi: ${ev.location}`);
-        if (ev.person) lines.push(ev.person);
-        if (ev.notes) lines.push(ev.notes);
-        for (const l of lines) {
-          const d = document.createElement('div');
-          d.textContent = l;
-          metaEl.appendChild(d);
-        }
-
-        if (conflicts.length) {
-          const names = conflicts.map((c) => `${c.title} (${c.startTime}–${c.endTime})`).join(', ');
-          card.querySelector('.mday-conflict-box').textContent = `Trùng giờ với: ${names}`;
-        }
-
-        // Bấm vào thẻ mở chi tiết khi đang khóa hoặc trên nội dung
-        card.addEventListener('click', (e) => {
-          if (e.target.closest('button') || e.target.closest('.mday-drag-grip')) return;
-          if (suppressCardClick) {
-            suppressCardClick = false;
-            return;
-          }
-          openModalForEdit(ev.id);
-        });
-
-        const moveBtn = card.querySelector('.mday-btn-move');
-        if (moveBtn) moveBtn.addEventListener('click', () => openQuickMoveModal(ev.id));
-
-        const editBtn = card.querySelector('.mday-btn-edit');
-        if (editBtn) editBtn.addEventListener('click', () => openModalForEdit(ev.id));
-
-        const delBtn = card.querySelector('.mday-btn-del');
-        if (delBtn) delBtn.addEventListener('click', () => deleteEventById(ev.id));
-
-        sectionEl.appendChild(card);
-      }
-
-      container.appendChild(sectionEl);
-    }
-  }
-
-  function renderMobileDayBar() {
-    const bar = document.getElementById('mobileDayBar');
-    if (!bar) return;
-
-    const showBar = isMobileViewport() && state.view === 'grid';
-    bar.classList.toggle('hidden', !showBar);
-
-    const singleTimeline = isMobileViewport() && state.view === 'grid' && state.mobileLayoutMode === 'timeline';
-    document.body.classList.toggle('mobile-single-day', singleTimeline);
+    // Thanh chọn thứ T2..CN chỉ hiện ở chế độ 1 ngày
+    dayBar.classList.toggle('hidden', !isSingleDay);
 
     const visible = getVisibleEvents();
     const todayId = getTodayDayId();
 
-    bar.innerHTML = '';
-    for (const day of CONFIG.DAYS) {
-      const count = visible.filter((e) => Number(e.day) === day.id).length;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.dataset.day = day.id;
-      btn.className =
-        'day-pill' +
-        (day.id === todayId ? ' is-today' : '') +
-        (day.id === state.selectedDay ? ' active' : '');
-      const shortLabel = day.id === 8 ? 'CN' : `T${day.id}`;
-      btn.innerHTML = `<span>${shortLabel}</span><span class="day-pill-count">${count}</span>`;
-      btn.addEventListener('click', () => {
-        state.selectedDay = day.id;
-        if (state.mobileLayoutMode === 'week') state.mobileLayoutMode = 'cards';
-        renderViewMode();
-      });
-      bar.appendChild(btn);
+    if (isSingleDay) {
+      dayBar.innerHTML = '';
+      for (const day of CONFIG.DAYS) {
+        const count = visible.filter((e) => Number(e.day) === day.id).length;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.day = day.id;
+        btn.className =
+          'day-pill' +
+          (day.id === todayId ? ' is-today' : '') +
+          (day.id === state.selectedDay ? ' active' : '');
+        const shortLabel = day.id === 8 ? 'CN' : `T${day.id}`;
+        btn.innerHTML = `<span>${shortLabel}</span><span class="day-pill-count">${count}</span>`;
+        btn.addEventListener('click', () => {
+          state.selectedDay = day.id;
+          renderViewMode();
+        });
+        dayBar.appendChild(btn);
+      }
     }
 
-    const modeLabels = { cards: 'Dạng thẻ', timeline: 'Khung giờ', week: '7 ngày' };
-    const nextModes = { cards: 'timeline', timeline: 'week', week: 'cards' };
-    const modeBtn = document.createElement('button');
-    modeBtn.type = 'button';
-    modeBtn.className = 'day-pill day-pill-mode' + (state.mobileLayoutMode !== 'cards' ? ' active' : '');
-    modeBtn.textContent = modeLabels[state.mobileLayoutMode];
-    modeBtn.title = 'Đổi kiểu hiển thị: Dạng thẻ / Khung giờ / 7 ngày';
-    modeBtn.addEventListener('click', () => {
-      state.mobileLayoutMode = nextModes[state.mobileLayoutMode];
-      renderViewMode();
-    });
-    bar.appendChild(modeBtn);
-
-    // Đánh dấu cột/tiêu đề ngày đang chọn trên mobile
+    // Cập nhật tiêu đề cột Thứ (gọn T2..CN khi ở chế độ Cả tuần trên điện thoại)
     document.querySelectorAll('.day-header').forEach((el) => {
-      el.classList.toggle('mobile-active', Number(el.dataset.dayHeader) === state.selectedDay);
+      const dayId = Number(el.dataset.dayHeader);
+      const dayObj = getDayObj(dayId);
+      const nameEl = el.querySelector('.day-name');
+      if (nameEl) {
+        nameEl.textContent = isMobWeek ? (dayId === 8 ? 'CN' : `T${dayId}`) : dayObj.short;
+      }
+      el.classList.toggle('mobile-active', dayId === state.selectedDay);
     });
     document.querySelectorAll('.day-col').forEach((el) => {
       el.classList.toggle('mobile-active', Number(el.dataset.day) === state.selectedDay);
@@ -764,7 +619,6 @@
   }
 
   function renderViewMode() {
-    const mobileDayView = document.getElementById('mobileDayView');
     const gridView = document.getElementById('gridView');
     const listView = document.getElementById('listView');
     document.getElementById('viewGridBtn').classList.toggle('active', state.view === 'grid');
@@ -776,22 +630,14 @@
 
     if (state.view === 'grid') {
       listView.classList.add('hidden');
-      if (isMobileViewport() && state.mobileLayoutMode === 'cards') {
-        gridView.classList.add('hidden');
-        mobileDayView.classList.remove('hidden');
-        renderMobileDayCards();
-      } else {
-        mobileDayView.classList.add('hidden');
-        gridView.classList.remove('hidden');
-        renderGridEvents();
-      }
-      renderMobileDayBar();
+      gridView.classList.remove('hidden');
+      renderMobileModeUI();
+      renderGridEvents();
     } else {
-      mobileDayView.classList.add('hidden');
       gridView.classList.add('hidden');
       listView.classList.remove('hidden');
       document.body.classList.remove('mobile-single-day');
-      renderMobileDayBar();
+      renderMobileModeUI();
       renderListView();
     }
     applyLockState();
@@ -1093,76 +939,19 @@
 
   function setupPointerInteractions() {
     const dayColumnsEl = document.getElementById('dayColumns');
-    const mobileDayViewEl = document.getElementById('mobileDayView');
     const templateListEl = document.getElementById('templateList');
-
-    // 0. Pointerdown on Mobile Day Cards (kéo trực tiếp bằng tay nắm "⋮⋮ Kéo" hoặc nhấn giữ 260ms)
-    mobileDayViewEl.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || state.locked) return;
-      if (e.target.closest('button')) return;
-
-      const card = e.target.closest('.mday-card');
-      if (!card) return;
-      const ev = state.events.find((x) => x.id === card.dataset.id);
-      if (!ev || ev.locked) return;
-
-      const hitGrip = Boolean(e.target.closest('.mday-drag-grip'));
-      if (hitGrip) {
-        e.preventDefault();
-        activeDrag = {
-          mode: 'card-pill-drag',
-          ev,
-          card,
-          startX: e.clientX,
-          startY: e.clientY,
-          dropPillDay: null,
-          moved: true,
-        };
-        card.classList.add('dragging');
-        showDragGhost(ev, e.clientX, e.clientY);
-        updateTooltip(e.clientX, e.clientY, 'Kéo lên T2–CN ở trên để chuyển ngày');
-        return;
-      }
-
-      // Nhấn giữ trên thân thẻ 260ms để bắt đầu kéo (nếu vuốt dọc nhanh sẽ cuộn trang bình thường)
-      clearLongPress();
-      const startX = e.clientX;
-      const startY = e.clientY;
-      activeDrag = {
-        mode: 'pending-hold',
-        ev,
-        card,
-        startX,
-        startY,
-      };
-      longPressTimer = setTimeout(() => {
-        if (!activeDrag || activeDrag.mode !== 'pending-hold') return;
-        suppressCardClick = true;
-        if (navigator.vibrate) navigator.vibrate(18);
-        activeDrag = {
-          mode: 'card-pill-drag',
-          ev,
-          card,
-          startX,
-          startY,
-          dropPillDay: null,
-          moved: true,
-        };
-        card.classList.add('dragging');
-        showDragGhost(ev, startX, startY);
-        updateTooltip(startX, startY, 'Kéo lên T2–CN ở trên để chuyển ngày');
-      }, 260);
-    });
 
     // 1. Pointerdown on Calendar (Event Move, Event Resize, Empty Slot Create)
     dayColumnsEl.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
 
+      const dragDisabledOnMobileToday = isMobileViewport() && state.mobileLayoutMode === 'today';
+
       // Quick delete button
       const delBtn = e.target.closest('.event-quick-del');
       if (delBtn) {
         e.stopPropagation();
-        if (state.locked) return;
+        if (state.locked || dragDisabledOnMobileToday) return;
         const card = delBtn.closest('.event-card');
         if (card) deleteEventById(card.dataset.id);
         return;
@@ -1174,7 +963,7 @@
         e.stopPropagation();
         const card = resizeHandle.closest('.event-card');
         const ev = state.events.find((x) => x.id === card.dataset.id);
-        if (!ev || state.locked || ev.locked) return;
+        if (!ev || state.locked || ev.locked || dragDisabledOnMobileToday) return;
 
         activeDrag = {
           mode: 'resize',
@@ -1190,14 +979,12 @@
         return;
       }
 
-      // Move event card (trên cảm ứng: kéo bằng tay nắm ⋮⋮ hoặc nhấn giữ 260ms; trên chuột: kéo mọi chỗ)
+      // Move event card (trên chế độ 1 ngày: chỉ chạm để xem/sửa; trên chế độ Cả tuần & desktop: kéo thả trực tiếp)
       const card = e.target.closest('.event-card');
       if (card) {
         const ev = state.events.find((x) => x.id === card.dataset.id);
         if (!ev) return;
-        const isTouch = e.pointerType === 'touch';
-        const hitGrip = Boolean(e.target.closest('.event-drag-grip'));
-        if (state.locked || ev.locked) {
+        if (state.locked || ev.locked || dragDisabledOnMobileToday) {
           activeDrag = {
             mode: 'tap',
             ev,
@@ -1208,40 +995,8 @@
           return;
         }
         const rect = card.getBoundingClientRect();
-        if (isTouch && !hitGrip) {
-          clearLongPress();
-          const startX = e.clientX;
-          const startY = e.clientY;
-          activeDrag = {
-            mode: 'tap',
-            ev,
-            card,
-            rect,
-            startX,
-            startY,
-            moved: false,
-          };
-          longPressTimer = setTimeout(() => {
-            if (!activeDrag || activeDrag.mode !== 'tap' || activeDrag.moved) return;
-            if (navigator.vibrate) navigator.vibrate(18);
-            activeDrag = {
-              mode: 'move',
-              ev,
-              card,
-              startX,
-              startY,
-              offsetY: startY - rect.top,
-              duration: toMinutes(ev.endTime) - toMinutes(ev.startTime),
-              targetDay: Number(ev.day),
-              targetStart: toMinutes(ev.startTime),
-              dropPillDay: null,
-              moved: true,
-            };
-            card.classList.add('dragging');
-            showDragGhost(ev, startX, startY);
-            updateTooltip(startX, startY, 'Kéo đổi giờ hoặc thả lên T2–CN');
-          }, 260);
-          return;
+        if (e.pointerType === 'touch') {
+          e.preventDefault();
         }
 
         activeDrag = {
@@ -1260,10 +1015,10 @@
         return;
       }
 
-      // Empty grid slot -> drag to create or click to create (tắt khi đang khóa để lướt điện thoại mượt)
+      // Empty grid slot -> drag to create or click to create
       const dayCol = e.target.closest('.day-col');
       if (dayCol) {
-        if (state.locked) return;
+        if (state.locked || dragDisabledOnMobileToday || e.pointerType === 'touch') return;
         const rect = dayCol.getBoundingClientRect();
         const step = e.shiftKey ? 5 : state.snapMinutes;
         const rawStart = yToMin(e.clientY - rect.top);
@@ -1622,7 +1377,10 @@
       : 'Khóa cố định toàn bộ Lịch học';
     const hint = document.getElementById('mobileLockHint');
     if (hint) {
-      hint.classList.toggle('hidden', !(state.locked && isMobileViewport() && state.view === 'grid'));
+      hint.classList.toggle(
+        'hidden',
+        !(state.locked && isMobileViewport() && state.view === 'grid' && state.mobileLayoutMode === 'week')
+      );
     }
   }
 
@@ -1681,6 +1439,15 @@
     document.getElementById('mobNavFilter').addEventListener('click', openMobileSidebar);
     document.getElementById('mobileUndoMenuBtn').addEventListener('click', undo);
 
+    document.getElementById('mobModeTodayBtn').addEventListener('click', () => {
+      state.mobileLayoutMode = 'today';
+      renderViewMode();
+    });
+    document.getElementById('mobModeWeekBtn').addEventListener('click', () => {
+      state.mobileLayoutMode = 'week';
+      renderViewMode();
+    });
+
     let lastMobile = isMobileViewport();
     window.addEventListener('resize', () => {
       if (!isDrawerViewport()) closeMobileSidebar();
@@ -1689,7 +1456,7 @@
         lastMobile = nowMobile;
         renderViewMode();
       } else if (state.view === 'grid') {
-        renderMobileDayBar();
+        renderMobileModeUI();
       }
     });
 
@@ -1760,10 +1527,7 @@
       }
       renderViewMode();
 
-      const selector =
-        isMobileViewport() && state.mobileLayoutMode === 'cards'
-          ? '.mday-card.has-conflict'
-          : `.event-card[data-id="${targetEv.id}"]`;
+      const selector = `.event-card[data-id="${targetEv.id}"]`;
       const targetEl = document.querySelector(selector);
       if (targetEl) {
         targetEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
